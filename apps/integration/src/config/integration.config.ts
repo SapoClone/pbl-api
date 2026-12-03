@@ -122,6 +122,33 @@ export function readInternalToken(
   return token;
 }
 
+export interface WooCommerceProviderConfig {
+  /** Public base the gateway is reached at for webhooks, e.g. https://api.example.com/integration (no trailing slash) */
+  webhookBaseUrl: string | null;
+  /** Local development only: lets a store URL resolve to a private or loopback address */
+  allowPrivateHosts: boolean;
+  /** Local development only: lets a store URL use http:// */
+  allowInsecureHttp: boolean;
+  httpTimeoutMs: number;
+}
+
+/**
+ * WooCommerce settings. The webhook base is where WooCommerce posts order events back to, so it must be reachable
+ * from the internet; the two `allow*` flags exist for a local test store and stay off everywhere else.
+ */
+export function readWooCommerceConfig(
+  env: Record<string, string | undefined> = process.env,
+): WooCommerceProviderConfig {
+  const timeout = Number(env.WOOCOMMERCE_HTTP_TIMEOUT_MS);
+  return {
+    webhookBaseUrl:
+      env.WOOCOMMERCE_WEBHOOK_BASE_URL?.trim().replace(/\/+$/, '') || null,
+    allowPrivateHosts: env.WOOCOMMERCE_ALLOW_PRIVATE_HOSTS === 'true',
+    allowInsecureHttp: env.WOOCOMMERCE_ALLOW_INSECURE_HTTP === 'true',
+    httpTimeoutMs: Number.isFinite(timeout) && timeout > 0 ? timeout : 15_000,
+  };
+}
+
 /**
  * Reads and validates Lazada Open Platform configuration.
  * When `LAZADA_LIVE_ENABLED=true`, fails closed if `LAZADA_APP_KEY`, `LAZADA_APP_SECRET`,

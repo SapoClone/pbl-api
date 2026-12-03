@@ -46,6 +46,8 @@ import { WebhooksService } from '../src/modules/webhooks/webhooks.service';
 import { LazadaProviderAdapter } from '../src/providers/lazada/lazada.adapter';
 import { ProviderRegistryService } from '../src/providers/provider-registry.service';
 import { ShopeeProviderAdapter } from '../src/providers/shopee/shopee.adapter';
+import { WooCommerceHttpClient } from '../src/providers/woocommerce/woocommerce-http.client';
+import { WooCommerceProviderAdapter } from '../src/providers/woocommerce/woocommerce.adapter';
 import { TenantStatusEntity } from '../src/tenant-status/tenant-status.entity';
 import { TenantStatusHandler } from '../src/tenant-status/tenant-status.handler';
 import { InMemorySalesOrderClient } from './support/in-memory-sales-order.client';
@@ -119,6 +121,7 @@ describe('Integration M6 Core (Real PostgreSQL Integration, Concurrency & Fault-
     providerRegistry = new ProviderRegistryService(
       shopeeAdapter,
       lazadaAdapter,
+      new WooCommerceProviderAdapter(rateLimiter, new WooCommerceHttpClient()),
     );
     salesOrderClient = new InMemorySalesOrderClient(dataSource);
     connectionsService = new ConnectionsService(

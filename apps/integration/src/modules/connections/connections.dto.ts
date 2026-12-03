@@ -12,7 +12,7 @@ import {
 import type { MarketplaceProvider } from '../../domain/integration-domain';
 
 export class CreateChannelConnectionDto {
-  @IsIn(['SHOPEE', 'LAZADA'])
+  @IsIn(['SHOPEE', 'LAZADA', 'WOOCOMMERCE'])
   provider!: MarketplaceProvider;
 
   @IsOptional()
@@ -116,4 +116,34 @@ export class RefreshConnectionTokenDto {
   @IsString()
   @MaxLength(128)
   workerId?: string;
+}
+
+export class ConnectWooCommerceDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(255)
+  siteUrl!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
+  consumerKey!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
+  consumerSecret!: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(160)
+  shopName?: string;
+
+  @IsUUID()
+  branchId!: string;
+
+  @IsOptional()
+  @IsUUID()
+  warehouseId?: string;
 }

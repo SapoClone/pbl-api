@@ -35,6 +35,8 @@ import { WebhooksService } from '../../src/modules/webhooks/webhooks.service';
 import { LazadaProviderAdapter } from '../../src/providers/lazada/lazada.adapter';
 import { ProviderRegistryService } from '../../src/providers/provider-registry.service';
 import { ShopeeProviderAdapter } from '../../src/providers/shopee/shopee.adapter';
+import { WooCommerceHttpClient } from '../../src/providers/woocommerce/woocommerce-http.client';
+import { WooCommerceProviderAdapter } from '../../src/providers/woocommerce/woocommerce.adapter';
 import { InMemorySalesOrderClient } from '../support/in-memory-sales-order.client';
 
 const TENANT_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -104,6 +106,7 @@ async function runBenchmark() {
   const providerRegistry = new ProviderRegistryService(
     shopeeAdapter,
     lazadaAdapter,
+    new WooCommerceProviderAdapter(rateLimiter, new WooCommerceHttpClient()),
   );
   const salesOrderClient = new InMemorySalesOrderClient(dataSource);
   const connectionsService = new ConnectionsService(

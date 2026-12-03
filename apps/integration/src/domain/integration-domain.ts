@@ -11,7 +11,19 @@ import {
   readLazadaOAuthStateSecret,
 } from '../config/integration.config';
 
-export type MarketplaceProvider = 'SHOPEE' | 'LAZADA';
+export type MarketplaceProvider = 'SHOPEE' | 'LAZADA' | 'WOOCOMMERCE';
+
+export const MARKETPLACE_PROVIDERS: readonly MarketplaceProvider[] = [
+  'SHOPEE',
+  'LAZADA',
+  'WOOCOMMERCE',
+];
+
+export function isMarketplaceProvider(
+  value: string,
+): value is MarketplaceProvider {
+  return (MARKETPLACE_PROVIDERS as readonly string[]).includes(value);
+}
 
 export type ConnectionStatus =
   | 'PENDING_AUTH'
@@ -690,6 +702,18 @@ const LAZADA_STATUS_MAP: Record<string, NormalizedExternalOrderStatus> = {
   shipped_back_failed: 'RETURN_REQUESTED',
 };
 
+/** WooCommerce order statuses (the `wc-` prefix is dropped before the lookup) */
+const WOOCOMMERCE_STATUS_MAP: Record<string, NormalizedExternalOrderStatus> = {
+  pending: 'UNPAID',
+  'on-hold': 'UNPAID',
+  processing: 'READY_TO_SHIP',
+  completed: 'DELIVERED',
+  cancelled: 'CANCELLED',
+  failed: 'CANCELLED',
+  trash: 'CANCELLED',
+  refunded: 'RETURN_REQUESTED',
+};
+
 const STATUS_PROGRESSION_RANK: Record<NormalizedExternalOrderStatus, number> = {
   UNPAID: 10,
   READY_TO_SHIP: 20,
@@ -709,6 +733,10 @@ export function normalizeProviderOrderStatus(
     if (mapped) return mapped;
   } else if (provider === 'LAZADA') {
     const mapped = LAZADA_STATUS_MAP[trimmed.toLowerCase()];
+    if (mapped) return mapped;
+  } else if (provider === 'WOOCOMMERCE') {
+    const mapped =
+      WOOCOMMERCE_STATUS_MAP[trimmed.toLowerCase().replace(/^wc-/, '')];
     if (mapped) return mapped;
   }
   throw new IntegrationDomainError(

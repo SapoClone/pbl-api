@@ -11,6 +11,7 @@ import {
   MarketplaceProvider,
   decryptCredentialSecret,
   encryptCredentialSecret,
+  isMarketplaceProvider,
 } from '../../domain/integration-domain';
 import {
   ChannelConnectionEntity,
@@ -63,16 +64,15 @@ export class WebhooksService {
   async ingestWebhook(
     input: WebhookIngestionInput,
   ): Promise<WebhookIngestionResult> {
-    const normalizedProvider = input.provider
-      ?.trim()
-      .toUpperCase() as MarketplaceProvider;
-    if (normalizedProvider !== 'SHOPEE' && normalizedProvider !== 'LAZADA') {
+    const upperProvider = input.provider?.trim().toUpperCase() ?? '';
+    if (!isMarketplaceProvider(upperProvider)) {
       throw new IntegrationDomainError(
         IntegrationDomainErrorCode.PROVIDER_CAPABILITY_UNSUPPORTED,
         `Unsupported webhook provider "${input.provider}"`,
         400,
       );
     }
+    const normalizedProvider: MarketplaceProvider = upperProvider;
 
     const rawBuffer = Buffer.isBuffer(input.rawBody)
       ? input.rawBody

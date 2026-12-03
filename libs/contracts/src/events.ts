@@ -1172,7 +1172,7 @@ export const INTEGRATION_RECONCILIATION_DISCREPANCY_DETECTED = {
 
 export interface IntegrationConnectionEventPayload {
   connectionId: string;
-  provider: 'SHOPEE' | 'LAZADA';
+  provider: 'SHOPEE' | 'LAZADA' | 'WOOCOMMERCE';
   externalShopId: string;
   shopName: string;
   branchId: string;
@@ -1187,7 +1187,7 @@ export interface IntegrationConnectionEventPayload {
 export interface IntegrationSkuMappingEventPayload {
   mappingId: string;
   connectionId: string;
-  provider: 'SHOPEE' | 'LAZADA';
+  provider: 'SHOPEE' | 'LAZADA' | 'WOOCOMMERCE';
   externalItemId: string;
   externalSkuId: string;
   externalSkuCode: string | null;
@@ -1201,7 +1201,7 @@ export interface IntegrationSkuMappingEventPayload {
 export interface IntegrationExternalOrderEventPayload {
   channelOrderRefId: string;
   connectionId: string;
-  provider: 'SHOPEE' | 'LAZADA';
+  provider: 'SHOPEE' | 'LAZADA' | 'WOOCOMMERCE';
   externalShopId: string;
   externalOrderId: string;
   internalOrderId: string | null;
@@ -1215,7 +1215,7 @@ export interface IntegrationExternalOrderEventPayload {
 export interface IntegrationInventoryPublicationEventPayload {
   publicationId: string;
   connectionId: string;
-  provider: 'SHOPEE' | 'LAZADA';
+  provider: 'SHOPEE' | 'LAZADA' | 'WOOCOMMERCE';
   mappingId: string;
   internalVariantId: string;
   externalItemId: string;

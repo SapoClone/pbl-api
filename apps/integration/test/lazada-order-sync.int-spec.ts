@@ -42,6 +42,8 @@ import { LazadaHttpClient } from '../src/providers/lazada/lazada-http.client';
 import { LazadaProviderAdapter } from '../src/providers/lazada/lazada.adapter';
 import { ProviderRegistryService } from '../src/providers/provider-registry.service';
 import { ShopeeProviderAdapter } from '../src/providers/shopee/shopee.adapter';
+import { WooCommerceHttpClient } from '../src/providers/woocommerce/woocommerce-http.client';
+import { WooCommerceProviderAdapter } from '../src/providers/woocommerce/woocommerce.adapter';
 import { TenantStatusEntity } from '../src/tenant-status/tenant-status.entity';
 
 const TENANT_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -413,6 +415,7 @@ describe('Lazada Sandbox Order Synchronization Vertical Slice (Real PostgreSQL +
     providerRegistry = new ProviderRegistryService(
       shopeeAdapter,
       lazadaAdapter,
+      new WooCommerceProviderAdapter(rateLimiter, new WooCommerceHttpClient()),
     );
     salesOrderClient = new SalesOrderClient(
       new InternalHttpClient(new HttpService(), { baseURL: salesBaseUrl }),

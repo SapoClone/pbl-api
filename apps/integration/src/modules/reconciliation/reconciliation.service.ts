@@ -10,6 +10,7 @@ import { DataSource } from 'typeorm';
 import {
   IntegrationDomainError,
   IntegrationDomainErrorCode,
+  type MarketplaceProvider,
 } from '../../domain/integration-domain';
 import { nextIntegrationCode } from '../../infrastructure/persistence/integration-code.generator';
 import {
@@ -98,7 +99,7 @@ export class ReconciliationService {
     let autoRecoveredCount = 0;
     const detectedIssues: Array<{
       connectionId: string | null;
-      provider: 'SHOPEE' | 'LAZADA' | null;
+      provider: MarketplaceProvider | null;
       issueType: string;
       severity: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
       externalRef: string | null;
