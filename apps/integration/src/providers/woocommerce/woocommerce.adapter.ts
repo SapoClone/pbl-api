@@ -365,9 +365,10 @@ export class WooCommerceProviderAdapter implements MarketplaceProviderAdapter {
       currency: String(rawOrder.currency ?? 'VND'),
       totalAmount: roundVnd(rawOrder.total ?? 0),
       shippingFee: roundVnd(rawOrder.shipping_total ?? 0),
-      paymentMethod: String(
-        rawOrder.payment_method_title || rawOrder.payment_method || 'COD',
-      ),
+      // sales keeps this in varchar(20): the method code (cod, bacs, ...), not the long display title
+      paymentMethod: String(rawOrder.payment_method || 'cod')
+        .toUpperCase()
+        .slice(0, 20),
       lines,
       rawPayload: rawOrder,
     };

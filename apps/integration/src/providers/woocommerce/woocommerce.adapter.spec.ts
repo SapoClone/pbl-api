@@ -230,7 +230,7 @@ describe('WooCommerceProviderAdapter webhooks and orders', () => {
       totalAmount: 230000,
       shippingFee: 30000,
       currency: 'VND',
-      paymentMethod: 'Thanh toán khi nhận hàng',
+      paymentMethod: 'COD',
     });
     expect(order.lines).toEqual([
       {
@@ -252,6 +252,16 @@ describe('WooCommerceProviderAdapter webhooks and orders', () => {
         lineDiscount: 0,
       },
     ]);
+  });
+
+  it('keeps the payment method within the 20 characters sales stores', () => {
+    const long = {
+      ...sampleOrder,
+      payment_method: 'a-very-long-gateway-id-from-a-plugin',
+    };
+    expect(adapter.normalizeOrderPayload(long, 'x').paymentMethod).toHaveLength(
+      20,
+    );
   });
 
   it.each([
