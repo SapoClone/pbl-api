@@ -17,6 +17,7 @@ import {
   LazadaOAuthCallbackController,
 } from './modules/connections/connections.controller';
 import { ConnectionsService } from './modules/connections/connections.service';
+import { WooCommerceConnectService } from './modules/connections/woocommerce-connect.service';
 import { ReconciliationController } from './modules/reconciliation/reconciliation.controller';
 import { ReconciliationService } from './modules/reconciliation/reconciliation.service';
 import { SkuMappingController } from './modules/sku-mapping/sku-mapping.controller';
@@ -265,6 +266,10 @@ const mockWebhooksService = {
     { provide: ReconciliationService, useValue: mockReconciliationService },
     { provide: WebhooksService, useValue: mockWebhooksService },
     {
+      provide: WooCommerceConnectService,
+      useValue: { connect: jest.fn(), disconnect: jest.fn() },
+    },
+    {
       provide: BranchScopeService,
       useValue: new BranchScopeService(fakeDataSource),
     },
@@ -409,6 +414,18 @@ describe('M6 Integration HTTP Controllers, RBAC & Webhook Ingress E2E', () => {
   };
   const ROUTES: Route[] = [
     ['post', `${API}/connections`, connectionBody, 'channels.create', 201],
+    [
+      'post',
+      `${API}/connections/woocommerce`,
+      {
+        siteUrl: 'https://shop.example.com',
+        consumerKey: 'ck_x',
+        consumerSecret: 'cs_x',
+        branchId: BRANCH_1,
+      },
+      'channels.create',
+      201,
+    ],
     ['get', `${API}/connections`, undefined, 'channels.view', 200],
     ['get', `${API}/connections/${CONN_ID}`, undefined, 'channels.view', 200],
     [
@@ -538,7 +555,7 @@ describe('M6 Integration HTTP Controllers, RBAC & Webhook Ingress E2E', () => {
     return body === undefined ? req : req.send(body);
   };
 
-  describe('permission matrix (27 protected routes; the webhook is public)', () => {
+  describe('permission matrix (28 protected routes; the webhook is public)', () => {
     it.each(ROUTES)('%s %s', async (method, path, body, code, ok) => {
       const wrong =
         code === 'channels.view' ? 'channels.delete' : 'channels.view';

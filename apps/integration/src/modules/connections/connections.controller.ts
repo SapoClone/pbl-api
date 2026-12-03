@@ -24,11 +24,13 @@ import { rethrowIntegrationHttpError } from '../../presentation/integration-http
 import { BranchScopeService } from '../branch-scope/branch-scope.service';
 import {
   AuthorizeChannelConnectionDto,
+  ConnectWooCommerceDto,
   CreateChannelConnectionDto,
   LazadaOAuthCallbackQueryDto,
   RefreshConnectionTokenDto,
 } from './connections.dto';
 import { ConnectionsService } from './connections.service';
+import { WooCommerceConnectService } from './woocommerce-connect.service';
 
 @ApiTags('integration-connections')
 @ApiBearerAuth()
@@ -36,8 +38,28 @@ import { ConnectionsService } from './connections.service';
 export class ConnectionsController {
   constructor(
     private readonly connectionsService: ConnectionsService,
+    private readonly wooCommerce: WooCommerceConnectService,
     private readonly scope: BranchScopeService,
   ) {}
+
+  @Post('woocommerce')
+  @RequirePermission('channels.create')
+  @ApiOperation({
+    summary:
+      'Connect a WooCommerce store with a REST API key: verifies it, saves it encrypted and registers the order webhooks on the store',
+  })
+  async connectWooCommerce(
+    @AllowedBranches() branches: string[] | null,
+    @CurrentContext() ctx: AuthenticatedContext,
+    @Body() dto: ConnectWooCommerceDto,
+  ) {
+    try {
+      this.scope.assertBranch(branches, dto.branchId);
+      return await this.wooCommerce.connect(ctx.userId, dto);
+    } catch (error) {
+      rethrowIntegrationHttpError(error);
+    }
+  }
 
   @Post()
   @RequirePermission('channels.create')
@@ -205,7 +227,7 @@ export class ConnectionsController {
   ) {
     try {
       await this.scope.assertConnection(branches, id);
-      return await this.connectionsService.disconnectConnection(id, ctx.userId);
+      return await this.wooCommerce.disconnect(id, ctx.userId);
     } catch (error) {
       rethrowIntegrationHttpError(error);
     }

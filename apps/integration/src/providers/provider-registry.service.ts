@@ -10,6 +10,7 @@ import type {
 } from './contracts/provider.contracts';
 import { LazadaProviderAdapter } from './lazada/lazada.adapter';
 import { ShopeeProviderAdapter } from './shopee/shopee.adapter';
+import { WooCommerceProviderAdapter } from './woocommerce/woocommerce.adapter';
 
 @Injectable()
 export class ProviderRegistryService {
@@ -21,10 +22,12 @@ export class ProviderRegistryService {
   constructor(
     shopeeAdapter: ShopeeProviderAdapter,
     lazadaAdapter: LazadaProviderAdapter,
+    wooCommerceAdapter: WooCommerceProviderAdapter,
   ) {
     this.adapters = new Map<MarketplaceProvider, MarketplaceProviderAdapter>([
       ['SHOPEE', shopeeAdapter],
       ['LAZADA', lazadaAdapter],
+      ['WOOCOMMERCE', wooCommerceAdapter],
     ]);
   }
 

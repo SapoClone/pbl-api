@@ -6,6 +6,7 @@ import {
   readInternalToken,
   readSalesUrl,
 } from '../../config/integration.config';
+import type { MarketplaceProvider } from '../../domain/integration-domain';
 
 export interface CanonicalSalesOrderLineCommand {
   variantId: string;
@@ -19,7 +20,7 @@ export interface CanonicalSalesOrderLineCommand {
 export interface CreateCanonicalSalesOrderCommand {
   tenantId: string;
   connectionId: string;
-  provider: 'SHOPEE' | 'LAZADA';
+  provider: MarketplaceProvider;
   externalShopId: string;
   externalOrderId: string;
   branchId: string;

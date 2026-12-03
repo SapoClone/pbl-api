@@ -10,6 +10,8 @@ import { LazadaHttpClient } from '../providers/lazada/lazada-http.client';
 import { LazadaProviderAdapter } from '../providers/lazada/lazada.adapter';
 import { ProviderRegistryService } from '../providers/provider-registry.service';
 import { ShopeeProviderAdapter } from '../providers/shopee/shopee.adapter';
+import { WooCommerceHttpClient } from '../providers/woocommerce/woocommerce-http.client';
+import { WooCommerceProviderAdapter } from '../providers/woocommerce/woocommerce.adapter';
 import { TenantStatusHandler } from '../tenant-status/tenant-status.handler';
 import { AdminIntegrationController } from './admin/admin-integration.controller';
 import { AdminIntegrationService } from './admin/admin-integration.service';
@@ -21,6 +23,7 @@ import {
   LazadaOAuthCallbackController,
 } from './connections/connections.controller';
 import { ConnectionsService } from './connections/connections.service';
+import { WooCommerceConnectService } from './connections/woocommerce-connect.service';
 import { InventorySyncService } from './inventory-sync/inventory-sync.service';
 import { OrderSyncService } from './order-sync/order-sync.service';
 import { ReconciliationController } from './reconciliation/reconciliation.controller';
@@ -54,9 +57,12 @@ import { WebhooksService } from './webhooks/webhooks.service';
     LazadaHttpClient,
     ShopeeProviderAdapter,
     LazadaProviderAdapter,
+    WooCommerceHttpClient,
+    WooCommerceProviderAdapter,
     ProviderRegistryService,
     SalesOrderClient,
     BranchScopeService,
+    WooCommerceConnectService,
     ConnectionsService,
     SkuMappingService,
     OrderSyncService,
@@ -74,6 +80,7 @@ import { WebhooksService } from './webhooks/webhooks.service';
     ProviderRateLimiterService,
     LazadaHttpClient,
     LazadaProviderAdapter,
+    WooCommerceProviderAdapter,
     ProviderRegistryService,
     SalesOrderClient,
     ConnectionsService,

@@ -190,13 +190,19 @@ export class ConnectionsService {
           ),
           partnerId: resolvedPartnerId,
           keyVersion: 1,
+          // a WooCommerce key does not expire (it is revoked in the store), so it never shows as an expired token
           accessTokenExpiresAt: dto.accessToken
-            ? new Date(now.getTime() + 4 * 3600 * 1000)
+            ? dto.provider === 'WOOCOMMERCE'
+              ? new Date('2099-12-31T00:00:00Z')
+              : new Date(now.getTime() + 4 * 3600 * 1000)
             : null,
           refreshTokenExpiresAt: dto.refreshToken
             ? new Date(now.getTime() + 30 * 24 * 3600 * 1000)
             : null,
-          scopes: 'order.read,product.stock.write,product.read',
+          scopes:
+            dto.provider === 'WOOCOMMERCE'
+              ? 'order.read'
+              : 'order.read,product.stock.write,product.read',
           refreshLeaseOwner: null,
           refreshLeaseExpiresAt: null,
           lastRefreshedAt: dto.accessToken ? now : null,
