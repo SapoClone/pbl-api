@@ -132,6 +132,8 @@ import { WebhooksService } from '../../apps/integration/src/modules/webhooks/web
 import { LazadaProviderAdapter } from '../../apps/integration/src/providers/lazada/lazada.adapter';
 import { ProviderRegistryService } from '../../apps/integration/src/providers/provider-registry.service';
 import { ShopeeProviderAdapter } from '../../apps/integration/src/providers/shopee/shopee.adapter';
+import { WooCommerceHttpClient } from '../../apps/integration/src/providers/woocommerce/woocommerce-http.client';
+import { WooCommerceProviderAdapter } from '../../apps/integration/src/providers/woocommerce/woocommerce.adapter';
 import { InMemorySalesOrderClient } from '../../apps/integration/test/support/in-memory-sales-order.client';
 import { BranchProjectionEntity as InventoryBranchProjectionEntity } from '../../apps/inventory/src/branches/branch-projection.entity';
 import { BranchProjectionHandler as InventoryBranchProjectionHandler } from '../../apps/inventory/src/branches/branch-projection.handler';
@@ -1120,6 +1122,10 @@ describe('M8 Full-System Distributed Workflows A through G (Real PostgreSQL Acro
     intProviderRegistry = new ProviderRegistryService(
       intShopeeAdapter,
       intLazadaAdapter,
+      new WooCommerceProviderAdapter(
+        intRateLimiter,
+        new WooCommerceHttpClient(),
+      ),
     );
     intSalesOrderClient = new InMemorySalesOrderClient(integrationDs);
 

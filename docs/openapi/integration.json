@@ -200,6 +200,43 @@
         ]
       }
     },
+    "/api/v1/integrations/connections/woocommerce": {
+      "post": {
+        "operationId": "ConnectionsController_connectWooCommerce",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectWooCommerceDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Connect a WooCommerce store with a REST API key: verifies it, saves it encrypted and registers the order webhooks on the store",
+        "tags": [
+          "integration-connections"
+        ]
+      }
+    },
     "/api/v1/integrations/connections": {
       "post": {
         "operationId": "ConnectionsController_createConnection",
@@ -1856,6 +1893,41 @@
       }
     },
     "schemas": {
+      "ConnectWooCommerceDto": {
+        "type": "object",
+        "properties": {
+          "siteUrl": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "consumerKey": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "consumerSecret": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "shopName": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "branchId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "warehouseId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "siteUrl",
+          "consumerKey",
+          "consumerSecret",
+          "branchId"
+        ]
+      },
       "CreateChannelConnectionDto": {
         "type": "object",
         "properties": {
@@ -1863,7 +1935,8 @@
             "type": "string",
             "enum": [
               "SHOPEE",
-              "LAZADA"
+              "LAZADA",
+              "WOOCOMMERCE"
             ]
           },
           "externalShopId": {
