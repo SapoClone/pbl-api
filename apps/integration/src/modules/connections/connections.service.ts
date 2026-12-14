@@ -1128,6 +1128,126 @@ export class ConnectionsService {
     ).view;
   }
 
+  /** The connection of this store for one shop of one provider, whatever its status (disconnected ones keep their row) */
+  async findByShop(
+    provider: ChannelConnectionEntity['provider'],
+    externalShopId: string,
+  ): Promise<SanitizedChannelConnectionView | null> {
+    const tenantId = TenantContext.require();
+    return this.dataSource.transaction(async (em) => {
+      await em.query(`SELECT set_config('app.tenant_id', $1, true)`, [
+        tenantId,
+      ]);
+      const conn = await em
+        .getRepository(ChannelConnectionEntity)
+        .findOne({ where: { tenantId, provider, externalShopId } });
+      return conn ? this.toSanitizedView(conn) : null;
+    });
+  }
+
+  /**
+   * Puts a new access token and webhook secret on an existing connection and brings it back to CONNECTED: the way
+   * to change a key, or to reconnect a connection that was disconnected, without a second row (a shop is unique
+   * per provider).
+   */
+  async replaceCredentials(
+    actorId: string,
+    connectionId: string,
+    params: {
+      accessToken: string;
+      webhookSecret: string;
+      shopName?: string;
+      branchId: string;
+      warehouseId?: string | null;
+    },
+  ): Promise<SanitizedChannelConnectionView> {
+    const tenantId = TenantContext.require();
+    return this.dataSource.transaction(async (em) => {
+      await em.query(`SELECT set_config('app.tenant_id', $1, true)`, [
+        tenantId,
+      ]);
+      const conn = await em.getRepository(ChannelConnectionEntity).findOne({
+        where: { id: connectionId, tenantId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!conn) {
+        throw new IntegrationDomainError(
+          IntegrationDomainErrorCode.CHANNEL_CONNECTION_NOT_FOUND,
+          `Channel connection ${connectionId} not found`,
+          404,
+        );
+      }
+      const cred = await em
+        .getRepository(ConnectionCredentialEntity)
+        .findOne({ where: { connectionId, tenantId } });
+      if (!cred) {
+        throw new IntegrationDomainError(
+          IntegrationDomainErrorCode.CHANNEL_CONNECTION_NOT_FOUND,
+          `Channel connection ${connectionId} has no credentials row`,
+          404,
+        );
+      }
+      assertValidConnectionTransition(conn.status, 'CONNECTED');
+
+      const now = new Date();
+      cred.encryptedAccessToken = encryptCredentialSecret(params.accessToken);
+      cred.encryptedWebhookSecret = encryptCredentialSecret(
+        params.webhookSecret,
+      );
+      cred.credentialVersion += 1;
+      cred.lastRefreshedAt = now;
+      await em.save(ConnectionCredentialEntity, cred);
+
+      conn.status = 'CONNECTED';
+      conn.branchId = params.branchId;
+      if (params.warehouseId !== undefined) {
+        conn.warehouseId = params.warehouseId;
+      }
+      if (params.shopName) {
+        conn.shopName = params.shopName;
+      }
+      conn.lastSyncAt = now;
+      conn.lastErrorCode = null;
+      conn.lastErrorMessage = null;
+      conn.consecutiveFailures = 0;
+      conn.version += 1;
+      await em.save(ChannelConnectionEntity, conn);
+
+      await em.save(
+        IntegrationAuditLogEntity,
+        em.create(IntegrationAuditLogEntity, {
+          tenantId,
+          connectionId: conn.id,
+          actorId,
+          action: 'CONNECTION_CREDENTIALS_UPDATED',
+          targetType: 'CHANNEL_CONNECTION',
+          targetId: conn.id,
+          metadata: {
+            provider: conn.provider,
+            externalShopId: conn.externalShopId,
+            credentialVersion: cred.credentialVersion,
+          },
+        }),
+      );
+      await this.outbox.enqueue(em, INTEGRATION_CONNECTION_CONNECTED, {
+        tenantId,
+        aggregateId: conn.id,
+        actor: { id: actorId, type: 'account' },
+        payload: {
+          connectionId: conn.id,
+          provider: conn.provider,
+          externalShopId: conn.externalShopId,
+          shopName: conn.shopName,
+          branchId: conn.branchId,
+          warehouseId: conn.warehouseId,
+          status: conn.status,
+          occurredAt: now.toISOString(),
+        } satisfies IntegrationConnectionEventPayload,
+      });
+      return this.toSanitizedView(conn, cred);
+    });
+  }
+
   async disconnectConnection(
     connectionId: string,
     actorId: string,
