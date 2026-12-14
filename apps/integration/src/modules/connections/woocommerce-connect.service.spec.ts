@@ -26,12 +26,10 @@ describe('WooCommerceConnectService.connect', () => {
   function build(existing: unknown) {
     const connections = {
       findByShop: jest.fn().mockResolvedValue(existing),
-      createConnection: jest
-        .fn()
-        .mockResolvedValue({
-          id: 'new-id',
-          connectionKey: 'ck_woocommerce_new',
-        }),
+      createConnection: jest.fn().mockResolvedValue({
+        id: 'new-id',
+        connectionKey: 'ck_woocommerce_new',
+      }),
       replaceCredentials: jest.fn().mockResolvedValue({ id: 'old-id' }),
       disconnectConnection: jest.fn().mockResolvedValue({}),
     };
