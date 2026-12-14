@@ -3,6 +3,7 @@ import { CreateProductAttributes1793400000000 } from '../../apps/catalog/src/mig
 import { CreatePriceListBranches1793500000000 } from '../../apps/catalog/src/migrations/1793500000000-create-price-list-branches';
 import { PlanQuotaService } from '../../apps/catalog/src/quota/plan-quota.service';
 import { CreateTenantStatus1793100000420 } from '../../apps/integration/src/migrations/1793100000420-create-tenant-status';
+import { AllowWooCommerceProvider1793400000000 } from '../../apps/integration/src/migrations/1793400000000-allow-woocommerce-provider';
 import { DefaultBranchWarehouse1792700000000 } from '../../apps/inventory/src/migrations/1792700000000-default-branch-warehouse';
 import { CashShiftSession1792200000100 } from '../../apps/sales/src/migrations/1792200000100-cash-shift-session';
 import { CreateTenantStatus1793100000410 } from '../../apps/sales/src/migrations/1793100000410-create-tenant-status';
@@ -1110,6 +1111,7 @@ describe('M8 Concurrency Matrix (20 Scenarios), Fault Injection (10 Scenarios), 
           ...CONSUMER_MIGRATIONS,
           CreateM6IntegrationCore1791900000200,
           CreateTenantStatus1793100000420,
+          AllowWooCommerceProvider1793400000000,
         ],
       }),
     );
@@ -1146,7 +1148,17 @@ describe('M8 Concurrency Matrix (20 Scenarios), Fault Injection (10 Scenarios), 
               qty: l.quantity,
             })),
           },
+          // same as internal-orders.controller: a marketplace order is never refused for lack of stock
+          { tolerateShortage: true },
         );
+        const shortage = created as {
+          shortageDetected?: boolean;
+          shortages?: Array<{
+            skuId: string;
+            requestedQty: string;
+            availableQty: string;
+          }>;
+        };
         return {
           internalOrderId: created.id,
           internalOrderCode: created.code,
@@ -1157,8 +1169,14 @@ describe('M8 Concurrency Matrix (20 Scenarios), Fault Injection (10 Scenarios), 
               ? 'RESERVED'
               : 'UNFULFILLED',
           replayed: Boolean(created.replayed),
-          shortageDetected: false,
-          shortages: [],
+          shortageDetected: Boolean(shortage.shortageDetected),
+          shortages: (shortage.shortages ?? []).map((x) => ({
+            variantId: x.skuId,
+            skuCode:
+              cmd.lines.find((l) => l.variantId === x.skuId)?.skuCode ?? '',
+            requestedQty: Number(x.requestedQty),
+            availableQty: Number(x.availableQty),
+          })),
         };
       });
     });
@@ -1798,6 +1816,223 @@ describe('M8 Concurrency Matrix (20 Scenarios), Fault Injection (10 Scenarios), 
         });
         expect(['ACTIVE', 'COMPLETED']).toContain(rebuildRes.status);
       });
+    });
+
+    it('Concurrency 21: last unit raced by Lazada + WooCommerce + POS at once -> exactly 1 winner, 0 oversell, every loser is held with a conflict', async () => {
+      const ROUNDS = Number(process.env.RACE_ROUNDS ?? 5);
+      const PRICE = 200000;
+      const wooOrders = new Map<string, Record<string, unknown>>();
+      // WooCommerce is HTTP only: serve the order the connection asks for instead of calling a store
+      const wooSpy = jest
+        .spyOn(WooCommerceHttpClient.prototype, 'requestOk')
+        .mockImplementation((async (req: { path: string }) => {
+          const id = decodeURIComponent(req.path.split('/').pop() ?? '');
+          return { status: 200, headers: {}, body: wooOrders.get(id) };
+        }) as never);
+
+      try {
+        await runAsTenant(TENANT_A, async () => {
+          const wh = await invWarehouses.create({
+            branchId: BRANCH_A,
+            code: 'WH-C21',
+            name: 'Kho C21',
+          });
+          const base = {
+            branchId: BRANCH_A,
+            warehouseId: wh.id,
+            webhookSecret: 'sec_c21',
+          };
+          const lazada = await intConnections.createConnection(ACTOR_OWNER, {
+            ...base,
+            provider: 'LAZADA',
+            externalShopId: 'LAZ-C21',
+            shopName: 'Lazada C21',
+            accessToken: 'laz_at_c21',
+            refreshToken: 'laz_rt_c21',
+          });
+          const woo = await intConnections.createConnection(ACTOR_OWNER, {
+            ...base,
+            provider: 'WOOCOMMERCE',
+            externalShopId: 'https://c21.example.test',
+            shopName: 'Woo C21',
+            accessToken: 'ck_c21:cs_c21',
+          });
+
+          const POS_CONTENDERS = 2;
+          const PER_CHANNEL = 2;
+          for (let round = 0; round < ROUNDS; round++) {
+            const tag = `C21R${round}`;
+            const prod = await catalogProducts.createProduct({
+              name: `San pham ${tag}`,
+              baseUnit: 'PCS',
+              createDefaultVariant: true,
+              defaultSkuCode: `SKU-${tag}`,
+              defaultBasePrice: PRICE,
+            });
+            const variant = prod.variants![0];
+            await drainAllOutboxes();
+
+            // ONE unit on hand
+            const rcv = await invReceiving.createReceipt(
+              {
+                warehouseId: wh.id,
+                sourceType: 'MANUAL',
+                items: [{ skuId: variant.id, qty: '1.000', unitCost: 80000 }],
+              },
+              `${tag}-rcv`,
+            );
+            await invReceiving.postReceipt(rcv.id, `${tag}-rcv-post`);
+            await drainAllOutboxes();
+
+            const item = `ITEM-${tag}`;
+            for (const conn of [lazada, woo]) {
+              await intSkuMapping.createMapping(ACTOR_OWNER, {
+                connectionId: conn.id,
+                externalItemId: item,
+                externalSkuId: item,
+                externalSkuCode: variant.skuCode,
+                internalVariantId: variant.id,
+              });
+            }
+
+            const lazadaImport = (n: number) =>
+              intOrderSync.importOrderByExternalId({
+                tenantId: TENANT_A,
+                connectionId: lazada.id,
+                externalOrderId: `LAZ-${tag}-${n}`,
+                inlineOrderPayload: {
+                  order_id: `LAZ-${tag}-${n}`,
+                  statuses: ['pending'],
+                  order_items: [
+                    {
+                      product_id: item,
+                      sku_id: item,
+                      sku: variant.skuCode,
+                      name: `San pham ${tag}`,
+                      quantity: 1,
+                      item_price: PRICE,
+                    },
+                  ],
+                },
+              });
+            const wooImport = (n: number) => {
+              const id = `${round * 100 + n + 1}`;
+              wooOrders.set(id, {
+                id: Number(id),
+                status: 'processing',
+                currency: 'VND',
+                total: String(PRICE),
+                shipping_total: '0',
+                payment_method: 'cod',
+                line_items: [
+                  {
+                    product_id: item,
+                    variation_id: 0,
+                    sku: variant.skuCode,
+                    name: `San pham ${tag}`,
+                    quantity: 1,
+                    subtotal: String(PRICE),
+                    total: String(PRICE),
+                  },
+                ],
+              });
+              return intOrderSync.importOrderByExternalId({
+                tenantId: TENANT_A,
+                connectionId: woo.id,
+                externalOrderId: id,
+              });
+            };
+            const posCheckout = (n: number) =>
+              salesCheckout.checkout(
+                ACTOR_OWNER,
+                ['*'],
+                null,
+                `${tag}-pos-${n}`,
+                {
+                  branchId: BRANCH_A,
+                  warehouseId: wh.id,
+                  paymentMethod: 'CASH',
+                  tenderedCash: PRICE,
+                  lines: [
+                    { variantId: variant.id, skuCode: variant.skuCode, qty: 1 },
+                  ],
+                },
+              );
+
+            // Everyone fires together: 2 marketplaces x 2 orders + 2 POS sales, all for the same single unit
+            type Contender = {
+              channel: string;
+              run: () => Promise<any>;
+            };
+            const contenders: Contender[] = [
+              ...Array.from({ length: PER_CHANNEL }, (_, n) => ({
+                channel: 'LAZADA',
+                run: () => runAsTenant(TENANT_A, () => lazadaImport(n)),
+              })),
+              ...Array.from({ length: PER_CHANNEL }, (_, n) => ({
+                channel: 'WOOCOMMERCE',
+                run: () => runAsTenant(TENANT_A, () => wooImport(n)),
+              })),
+              ...Array.from({ length: POS_CONTENDERS }, (_, n) => ({
+                channel: 'POS',
+                run: () => runAsTenant(TENANT_A, () => posCheckout(n)),
+              })),
+            ];
+            const settled = await Promise.allSettled(
+              contenders.map((c) => c.run()),
+            );
+
+            let winners = 0;
+            settled.forEach((r, i) => {
+              const { channel } = contenders[i];
+              if (channel === 'POS') {
+                if (r.status === 'fulfilled') {
+                  winners += 1;
+                } else {
+                  // a lost POS sale is refused outright
+                  expect(r.reason).toMatchObject({
+                    code: SalesDomainErrorCode.INSUFFICIENT_STOCK,
+                    httpStatus: 409,
+                  });
+                }
+                return;
+              }
+              // a marketplace order is never refused: it is imported, or held with a conflict
+              expect(r.status).toBe('fulfilled');
+              const out = (r as PromiseFulfilledResult<any>).value;
+              if (out.statusOutcome === 'IMPORTED') {
+                winners += 1;
+              } else {
+                expect(out.statusOutcome).toBe('SHORTAGE_HOLD');
+                expect(out.conflictId).toBeDefined();
+              }
+            });
+
+            // exactly one contender gets the one unit, whichever channel it came from
+            expect(winners).toBe(1);
+
+            // no oversell: nothing negative, and the one unit is either sold (on hand 0) or held (reserved 1)
+            const bal = await getWarehouseBalance(wh.id, variant.id);
+            const onHand = Number(bal.onHandQty);
+            const reserved = Number(bal.reservedQty);
+            expect(onHand).toBeGreaterThanOrEqual(0);
+            expect(reserved).toBeGreaterThanOrEqual(0);
+            expect(Number(bal.availableQty)).toBe(0);
+            expect(1 - onHand + reserved).toBe(1);
+
+            // replaying every marketplace order changes nothing (idempotent), still 1 winner
+            const replays = await Promise.allSettled([
+              ...Array.from({ length: PER_CHANNEL }, (_, n) => lazadaImport(n)),
+              ...Array.from({ length: PER_CHANNEL }, (_, n) => wooImport(n)),
+            ]);
+            replays.forEach((r) => expect(r.status).toBe('fulfilled'));
+            const after = await getWarehouseBalance(wh.id, variant.id);
+            expect(after).toEqual(bal);
+          }
+        });
+      } finally {
+        wooSpy.mockRestore();
+      }
     });
   });
 
