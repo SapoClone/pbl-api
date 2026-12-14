@@ -17,6 +17,7 @@ import {
  * Connects a WooCommerce store: checks the key against the store, saves the connection, then registers the order
  * webhooks on the store itself, so the owner never has to open WooCommerce to set them up. If the webhooks cannot be
  * registered the connection is removed again (a connection that never receives orders would look healthy but be dead).
+ * Connecting a store that already has a connection (a new key, or after a disconnect) updates that connection instead.
  */
 @Injectable()
 export class WooCommerceConnectService {
@@ -55,6 +56,28 @@ export class WooCommerceConnectService {
       credentials,
     });
     const webhookSecret = randomBytes(32).toString('hex');
+
+    // the same store again (a new key, or a connection that was disconnected): update that connection in place
+    const existing = await this.connections.findByShop(
+      'WOOCOMMERCE',
+      store.homeUrl,
+    );
+    if (existing) {
+      // register first with the new secret, so a refused key leaves the connection as it was
+      await this.woo.registerWebhooks({
+        siteBase: store.siteBase,
+        credentials,
+        deliveryUrl: this.deliveryUrl(existing.connectionKey),
+        webhookSecret,
+      });
+      return this.connections.replaceCredentials(actorId, existing.id, {
+        accessToken: WooCommerceProviderAdapter.packCredentials(credentials),
+        webhookSecret,
+        shopName: dto.shopName?.trim() || undefined,
+        branchId: dto.branchId,
+        warehouseId: dto.warehouseId,
+      });
+    }
 
     const view = await this.connections.createConnection(actorId, {
       provider: 'WOOCOMMERCE',
