@@ -143,23 +143,26 @@ export class WooCommerceProviderAdapter implements MarketplaceProviderAdapter {
     webhookSecret: string;
   }): Promise<{ webhookIds: number[] }> {
     await this.removeWebhooks(params);
-    const webhookIds: number[] = [];
-    for (const topic of WEBHOOK_TOPICS) {
-      const created = await this.http.requestOk({
-        siteBase: params.siteBase,
-        credentials: params.credentials,
-        path: '/wp-json/wc/v3/webhooks',
-        method: 'POST',
-        body: {
-          name: `${WEBHOOK_NAME_PREFIX} - ${topic}`,
-          topic,
-          delivery_url: params.deliveryUrl,
-          secret: params.webhookSecret,
-          status: 'active',
-        },
-      });
-      webhookIds.push(Number((created.body as { id?: number })?.id));
-    }
+    // WooCommerce pings the delivery URL while it creates each webhook (about 3 s each on a slow host), so the three
+    // are created at once: one after the other they would outlast the gateway's timeout
+    const webhookIds = await Promise.all(
+      WEBHOOK_TOPICS.map(async (topic) => {
+        const created = await this.http.requestOk({
+          siteBase: params.siteBase,
+          credentials: params.credentials,
+          path: '/wp-json/wc/v3/webhooks',
+          method: 'POST',
+          body: {
+            name: `${WEBHOOK_NAME_PREFIX} - ${topic}`,
+            topic,
+            delivery_url: params.deliveryUrl,
+            secret: params.webhookSecret,
+            status: 'active',
+          },
+        });
+        return Number((created.body as { id?: number })?.id);
+      }),
+    );
     return { webhookIds };
   }
 
@@ -178,15 +181,17 @@ export class WooCommerceProviderAdapter implements MarketplaceProviderAdapter {
     const mine = (Array.isArray(listed.body) ? listed.body : []).filter(
       (w: { delivery_url?: string }) => w.delivery_url === params.deliveryUrl,
     );
-    for (const hook of mine as { id: number }[]) {
-      await this.http.requestOk({
-        siteBase: params.siteBase,
-        credentials: params.credentials,
-        path: `/wp-json/wc/v3/webhooks/${hook.id}`,
-        method: 'DELETE',
-        query: { force: 'true' },
-      });
-    }
+    await Promise.all(
+      (mine as { id: number }[]).map((hook) =>
+        this.http.requestOk({
+          siteBase: params.siteBase,
+          credentials: params.credentials,
+          path: `/wp-json/wc/v3/webhooks/${hook.id}`,
+          method: 'DELETE',
+          query: { force: 'true' },
+        }),
+      ),
+    );
     return mine.length;
   }
 

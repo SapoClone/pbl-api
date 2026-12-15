@@ -18676,6 +18676,7 @@
     {
       "endpoint": "/integration/api/v1/integrations/connections/woocommerce",
       "method": "POST",
+      "timeout": "30s",
       "output_encoding": "no-op",
       "input_headers": [
         "Authorization",
@@ -18898,6 +18899,7 @@
     {
       "endpoint": "/integration/api/v1/integrations/connections/{id}",
       "method": "DELETE",
+      "timeout": "30s",
       "output_encoding": "no-op",
       "input_headers": [
         "Authorization",
