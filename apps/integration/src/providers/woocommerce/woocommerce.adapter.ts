@@ -1,5 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import {
+  createHash,
+  createHmac,
+  randomUUID,
+  timingSafeEqual,
+} from 'node:crypto';
 import { roundVnd } from '../../common/money';
 import {
   IntegrationDomainError,
@@ -27,14 +32,17 @@ import {
 
 const WEBHOOK_TOPICS = ['order.created', 'order.updated', 'order.deleted'];
 const WEBHOOK_NAME_PREFIX = 'PBL Sapo Clone';
+/** 100 products a page: a store with more than 5,000 products is listed up to there */
+const MAX_LISTING_PAGES = 50;
 
 type RawOrder = Record<string, any>;
 
 /**
  * WooCommerce as a channel. There is no OAuth: the store owner makes a REST API key (Read/Write) in WooCommerce and the
  * connection keeps `consumerKey:consumerSecret` as its encrypted access token. Orders arrive by webhook (WooCommerce
- * signs the body with a secret we choose and register ourselves) and by polling `modified_after`. Stock and price are
- * not published back yet (capabilities say so).
+ * signs the body with a secret we choose and register ourselves) and by polling `modified_after`. Stock is published
+ * back with a PUT on the product or variation, and the store's products are listed to find SKUs to map. Prices are not
+ * published back.
  */
 @Injectable()
 export class WooCommerceProviderAdapter implements MarketplaceProviderAdapter {
@@ -54,8 +62,8 @@ export class WooCommerceProviderAdapter implements MarketplaceProviderAdapter {
       supportsWebhookSignatureVerification: true,
       supportsIncrementalOrderPolling: true,
       supportsBatchOrderFetch: false,
-      supportsInventoryPublication: false,
-      supportsProductListingDiscovery: false,
+      supportsInventoryPublication: true,
+      supportsProductListingDiscovery: true,
       liveCredentialsConfigured: true,
     };
   }
@@ -470,16 +478,157 @@ export class WooCommerceProviderAdapter implements MarketplaceProviderAdapter {
     );
   }
 
-  // ----- stock and listings: not supported yet -----
+  // ----- stock and listings -----
 
-  publishInventoryStock(
-    _command: InventoryPublicationCommand,
+  /**
+   * Sets the stock of one product or variation. A variation is addressed under its parent (`externalItemId` is the
+   * product, `externalSkuId` the variation); a simple product is its own SKU, so both ids are the same.
+   */
+  async publishInventoryStock(
+    command: InventoryPublicationCommand,
   ): Promise<InventoryPublicationResult> {
-    return Promise.reject(this.unsupported('inventory publication'));
+    const productId = encodeURIComponent(command.externalItemId);
+    const isVariation = command.externalSkuId !== command.externalItemId;
+    const path = isVariation
+      ? `/wp-json/wc/v3/products/${productId}/variations/${encodeURIComponent(command.externalSkuId)}`
+      : `/wp-json/wc/v3/products/${productId}`;
+    const quantity = Math.max(0, Math.floor(command.quantity));
+    return this.rateLimiter.executeGuardedProviderCall(
+      {
+        tenantId: command.tenantId,
+        connectionId: command.connectionId,
+        provider: 'WOOCOMMERCE',
+        operation: 'update_stock',
+        endpoint: path,
+      },
+      async () => {
+        const reply = await this.http.requestOk({
+          siteBase: command.externalShopId,
+          credentials: WooCommerceProviderAdapter.unpackCredentials(
+            command.accessToken,
+          ),
+          path,
+          method: 'PUT',
+          body: { manage_stock: true, stock_quantity: quantity },
+        });
+        const confirmed = Number(
+          (reply.body as RawOrder | null)?.stock_quantity,
+        );
+        if (!Number.isFinite(confirmed)) {
+          throw new IntegrationDomainError(
+            IntegrationDomainErrorCode.PROVIDER_UNAVAILABLE,
+            `WooCommerce did not confirm the stock of ${command.externalSkuId}`,
+            503,
+          );
+        }
+        return {
+          provider: 'WOOCOMMERCE',
+          externalItemId: command.externalItemId,
+          externalSkuId: command.externalSkuId,
+          confirmedQuantity: confirmed,
+          providerRequestId: `woo-stk-${randomUUID().slice(0, 12)}`,
+          signedEndpoint: path,
+          requestSignature: '', // Basic auth over TLS: nothing is signed per request
+          liveExecuted: true,
+        };
+      },
+    );
   }
 
-  fetchExternalListings(): Promise<ExternalProductListingVariation[]> {
-    return Promise.reject(this.unsupported('product listing discovery'));
+  /** Every product and variation of the store, one entry per sellable SKU (grouped and external products have no stock) */
+  async fetchExternalListings(params: {
+    tenantId: string;
+    connectionId: string;
+    externalShopId: string;
+    accessToken: string;
+    partnerSecret: string;
+    partnerId?: string | null;
+  }): Promise<ExternalProductListingVariation[]> {
+    const credentials = WooCommerceProviderAdapter.unpackCredentials(
+      params.accessToken,
+    );
+    const page = (path: string, pageNumber: number) =>
+      this.rateLimiter.executeGuardedProviderCall(
+        {
+          tenantId: params.tenantId,
+          connectionId: params.connectionId,
+          provider: 'WOOCOMMERCE',
+          operation: 'list_products',
+          endpoint: path,
+        },
+        () =>
+          this.http.requestOk({
+            siteBase: params.externalShopId,
+            credentials,
+            path,
+            query: { status: 'any', per_page: 100, page: pageNumber },
+          }),
+      );
+    const all = async (path: string): Promise<RawOrder[]> => {
+      const rows: RawOrder[] = [];
+      for (let n = 1; n <= MAX_LISTING_PAGES; n += 1) {
+        const reply = await page(path, n);
+        if (Array.isArray(reply.body)) rows.push(...(reply.body as RawOrder[]));
+        if (n >= Number(reply.headers['x-wp-totalpages'] ?? 1)) break;
+      }
+      return rows;
+    };
+
+    const listings: ExternalProductListingVariation[] = [];
+    const stockOf = (row: RawOrder) =>
+      Math.max(0, Math.floor(Number(row.stock_quantity ?? 0)) || 0);
+    const priceOf = (row: RawOrder) =>
+      roundVnd(row.price || row.regular_price || 0);
+    const skuOf = (row: RawOrder) =>
+      row.sku ? String(row.sku).trim() || null : null;
+
+    for (const product of await all('/wp-json/wc/v3/products')) {
+      const itemId = String(product.id ?? '').trim();
+      if (!itemId) continue;
+      const name = String(
+        product.name ?? `WooCommerce Product ${itemId}`,
+      ).trim();
+      const productActive = product.status === 'publish';
+      if (product.type === 'variable') {
+        const variations = await all(
+          `/wp-json/wc/v3/products/${encodeURIComponent(itemId)}/variations`,
+        );
+        for (const variation of variations) {
+          const skuId = String(variation.id ?? '').trim();
+          if (!skuId) continue;
+          const options = (
+            Array.isArray(variation.attributes) ? variation.attributes : []
+          )
+            .map((a: RawOrder) => String(a.option ?? '').trim())
+            .filter(Boolean);
+          listings.push({
+            externalItemId: itemId,
+            externalSkuId: skuId,
+            externalSkuCode: skuOf(variation),
+            externalProductName: options.length
+              ? `${name} - ${options.join(' / ')}`
+              : name,
+            price: priceOf(variation),
+            stock: stockOf(variation),
+            status:
+              productActive && variation.status === 'publish'
+                ? 'ACTIVE'
+                : 'INACTIVE',
+          });
+        }
+      } else if (product.type === 'simple') {
+        listings.push({
+          externalItemId: itemId,
+          externalSkuId: itemId,
+          externalSkuCode: skuOf(product),
+          externalProductName: name,
+          price: priceOf(product),
+          stock: stockOf(product),
+          status: productActive ? 'ACTIVE' : 'INACTIVE',
+        });
+      }
+    }
+    return listings;
   }
 
   private unsupported(what: string): IntegrationDomainError {
