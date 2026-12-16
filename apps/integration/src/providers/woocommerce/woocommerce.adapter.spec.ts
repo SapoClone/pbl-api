@@ -303,15 +303,12 @@ describe('WooCommerceProviderAdapter webhooks and orders', () => {
     ).toThrow(/key:secret/);
   });
 
-  it('says it cannot publish stock or discover listings yet', async () => {
+  it('declares stock publication and listing discovery but no OAuth', () => {
     expect(adapter.getCapabilities()).toMatchObject({
-      supportsInventoryPublication: false,
+      supportsInventoryPublication: true,
+      supportsProductListingDiscovery: true,
       supportsOAuth: false,
-    });
-    await expect(
-      adapter.publishInventoryStock({} as any),
-    ).rejects.toMatchObject({
-      code: IntegrationDomainErrorCode.PROVIDER_CAPABILITY_UNSUPPORTED,
+      supportsTokenRefresh: false,
     });
   });
 });
@@ -325,6 +322,8 @@ describe('WooCommerceProviderAdapter against a store (mock server)', () => {
   let namespaces = ['wp/v2', 'wc/v3'];
   let webhooks: { id: number; delivery_url: string }[] = [];
   let totalPages = '1';
+  let productPages: Record<string, any[]> = {};
+  let variations: any[] = [];
 
   beforeAll(async () => {
     process.env.WOOCOMMERCE_ALLOW_INSECURE_HTTP = 'true';
@@ -378,6 +377,20 @@ describe('WooCommerceProviderAdapter against a store (mock server)', () => {
         if (path === '/wp-json/wc/v3/orders')
           return send(200, [sampleOrder], { 'X-WP-TotalPages': totalPages });
         if (path === '/wp-json/wc/v3/orders/727') return send(200, sampleOrder);
+        if (path === '/wp-json/wc/v3/products' && req.method === 'GET') {
+          const n =
+            new URL(req.url ?? '', base).searchParams.get('page') ?? '1';
+          return send(200, productPages[n] ?? [], {
+            'X-WP-TotalPages': String(Object.keys(productPages).length || 1),
+          });
+        }
+        if (/^\/wp-json\/wc\/v3\/products\/\d+\/variations$/.test(path))
+          return send(200, variations);
+        if (
+          req.method === 'PUT' &&
+          /^\/wp-json\/wc\/v3\/products\/\d+(\/variations\/\d+)?$/.test(path)
+        )
+          return send(200, { stock_quantity: entry.body.stock_quantity });
         return send(404, {});
       });
     });
@@ -400,6 +413,8 @@ describe('WooCommerceProviderAdapter against a store (mock server)', () => {
     namespaces = ['wp/v2', 'wc/v3'];
     webhooks = [];
     totalPages = '1';
+    productPages = {};
+    variations = [];
   });
 
   const make = () =>
@@ -515,6 +530,148 @@ describe('WooCommerceProviderAdapter against a store (mock server)', () => {
       partnerSecret: SECRET,
     });
     expect(order.totalAmount).toBe(230000);
+  });
+
+  const stockCommand = (itemId: string, skuId: string, quantity: number) => ({
+    tenantId: TENANT,
+    connectionId: CONNECTION,
+    externalShopId: base,
+    externalItemId: itemId,
+    externalSkuId: skuId,
+    externalSkuCode: null,
+    quantity,
+    stockVersion: 1,
+    accessToken: WooCommerceProviderAdapter.packCredentials(CREDS),
+    partnerSecret: SECRET,
+  });
+
+  it('publishes the stock of a simple product with manage_stock on', async () => {
+    const result = await make().publishInventoryStock(
+      stockCommand('10', '10', 7),
+    );
+    expect(result).toMatchObject({
+      provider: 'WOOCOMMERCE',
+      confirmedQuantity: 7,
+      liveExecuted: true,
+    });
+    expect(seen[0]).toMatchObject({
+      method: 'PUT',
+      url: '/wp-json/wc/v3/products/10',
+      body: { manage_stock: true, stock_quantity: 7 },
+    });
+  });
+
+  it('publishes the stock of a variation under its parent, never below zero and in whole units', async () => {
+    const result = await make().publishInventoryStock(
+      stockCommand('11', '55', -3.7),
+    );
+    expect(result.confirmedQuantity).toBe(0);
+    expect(seen[0].url).toBe('/wp-json/wc/v3/products/11/variations/55');
+    const fraction = await make().publishInventoryStock(
+      stockCommand('11', '55', 4.9),
+    );
+    expect(fraction.confirmedQuantity).toBe(4);
+  });
+
+  it('turns a rejected key into CHANNEL_AUTHORIZATION_FAILED when publishing', async () => {
+    status = 401;
+    await expect(
+      make().publishInventoryStock(stockCommand('10', '10', 1)),
+    ).rejects.toMatchObject({
+      code: IntegrationDomainErrorCode.CHANNEL_AUTHORIZATION_FAILED,
+    });
+  });
+
+  it('lists simple products and the variations of variable ones across pages, skipping grouped products', async () => {
+    productPages = {
+      '1': [
+        {
+          id: 10,
+          type: 'simple',
+          status: 'publish',
+          name: 'Cà phê A',
+          sku: 'CF-A',
+          price: '45000',
+          stock_quantity: 12,
+        },
+        { id: 12, type: 'grouped', status: 'publish', name: 'Bộ', sku: '' },
+      ],
+      '2': [
+        {
+          id: 11,
+          type: 'variable',
+          status: 'publish',
+          name: 'Phin B',
+          sku: '',
+        },
+        {
+          id: 13,
+          type: 'simple',
+          status: 'draft',
+          name: 'Nháp',
+          sku: ' ',
+          price: '',
+          regular_price: '9000',
+          stock_quantity: null,
+        },
+      ],
+    };
+    variations = [
+      {
+        id: 55,
+        status: 'publish',
+        sku: 'PHIN-B-S',
+        price: '110000',
+        stock_quantity: 3,
+        attributes: [{ option: 'Nhỏ' }, { option: 'Đen' }],
+      },
+      { id: 56, status: 'private', sku: 'PHIN-B-L', price: '120000' },
+    ];
+    const listings = await make().fetchExternalListings({
+      tenantId: TENANT,
+      connectionId: CONNECTION,
+      externalShopId: base,
+      accessToken: WooCommerceProviderAdapter.packCredentials(CREDS),
+      partnerSecret: SECRET,
+    });
+    expect(listings).toEqual([
+      {
+        externalItemId: '10',
+        externalSkuId: '10',
+        externalSkuCode: 'CF-A',
+        externalProductName: 'Cà phê A',
+        price: 45000,
+        stock: 12,
+        status: 'ACTIVE',
+      },
+      {
+        externalItemId: '11',
+        externalSkuId: '55',
+        externalSkuCode: 'PHIN-B-S',
+        externalProductName: 'Phin B - Nhỏ / Đen',
+        price: 110000,
+        stock: 3,
+        status: 'ACTIVE',
+      },
+      {
+        externalItemId: '11',
+        externalSkuId: '56',
+        externalSkuCode: 'PHIN-B-L',
+        externalProductName: 'Phin B',
+        price: 120000,
+        stock: 0,
+        status: 'INACTIVE',
+      },
+      {
+        externalItemId: '13',
+        externalSkuId: '13',
+        externalSkuCode: null,
+        externalProductName: 'Nháp',
+        price: 9000,
+        stock: 0,
+        status: 'INACTIVE',
+      },
+    ]);
   });
 
   it('does not connect to a private address when private hosts are not allowed', async () => {
