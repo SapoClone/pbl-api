@@ -19941,6 +19941,43 @@
         ]
       }
     },
+    "/integration/api/v1/integrations/sku-mappings/auto-match": {
+      "post": {
+        "operationId": "integration_SkuMappingController_autoMatchMappings",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutoMatchSkuMappingsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Scan the marketplace listing and suggest catalog matches (dryRun, default), or create the selected mappings (dryRun=false)",
+        "tags": [
+          "integration / integration-sku-mappings"
+        ]
+      }
+    },
     "/integration/api/v1/integrations/sku-mappings/{id}": {
       "get": {
         "operationId": "integration_SkuMappingController_getMapping",
@@ -33080,6 +33117,63 @@
       "SkuMappingEntity": {
         "type": "object",
         "properties": {}
+      },
+      "AutoMatchSelectedPairDto": {
+        "type": "object",
+        "properties": {
+          "externalItemId": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "externalSkuId": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "externalSkuCode": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "externalProductName": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "externalPrice": {
+            "type": "number",
+            "minimum": 0
+          },
+          "internalVariantId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "externalItemId",
+          "externalSkuId",
+          "internalVariantId"
+        ]
+      },
+      "AutoMatchSkuMappingsDto": {
+        "type": "object",
+        "properties": {
+          "connectionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "Defaults to true: scan the marketplace listing and only suggest matches."
+          },
+          "selectedPairs": {
+            "maxItems": 500,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AutoMatchSelectedPairDto"
+            }
+          }
+        },
+        "required": [
+          "connectionId"
+        ]
       },
       "UpdateSkuMappingDto": {
         "type": "object",
