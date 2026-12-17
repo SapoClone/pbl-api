@@ -3657,6 +3657,65 @@
         ]
       }
     },
+    "/internal/v1/orders/{id}/cancel": {
+      "post": {
+        "operationId": "InternalOrdersController_cancelOmnichannel",
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-internal-token",
+            "in": "header",
+            "description": "Service token: the value of INTERNAL_S2S_TOKEN. Checked before X-Tenant-Id is honoured",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-tenant-id",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelOrderDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "[Internal] Cancel a marketplace order and release its stock",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
     "/internal/v1/branches/{branchId}/blockers": {
       "get": {
         "operationId": "BranchBlockersController_branch",
