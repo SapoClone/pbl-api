@@ -154,4 +154,57 @@ describe('SalesOrderClient', () => {
     await expect(client.createOrRecoverOmnichannelOrder(cmd)).rejects.toBe(err);
     expect(JSON.stringify(err.config)).not.toContain('tok');
   });
+
+  it('cancels the sales order when the marketplace cancelled it', async () => {
+    process.env.SALES_SERVICE_URL = 'http://sales:3000/';
+    process.env.INTERNAL_S2S_TOKEN = 'tok';
+    const post = jest.fn(async () => ({ data: {} }));
+    const client = new SalesOrderClient({
+      post,
+    } as unknown as InternalHttpClient);
+    const res = await client.transitionCanonicalOrderStatus({
+      tenantId: 't1',
+      internalOrderId: 'ord-1',
+      targetNormalizedStatus: 'CANCELLED',
+    });
+    expect(res.orderStatus).toBe('CANCELLED');
+    const [url, body, config, options] = post.mock.calls[0] as unknown as any[];
+    expect(url).toBe('http://sales:3000/internal/v1/orders/ord-1/cancel');
+    expect(body).toEqual({ reason: 'MARKETPLACE_CANCELLED' });
+    expect(config.headers['x-internal-token']).toBe('tok');
+    expect(options).toEqual({ asService: true, tenantId: 't1' });
+  });
+
+  it('does not call sales for a status it has no endpoint for', async () => {
+    process.env.SALES_SERVICE_URL = 'http://sales:3000/';
+    process.env.INTERNAL_S2S_TOKEN = 'tok';
+    const post = jest.fn();
+    const client = new SalesOrderClient({
+      post,
+    } as unknown as InternalHttpClient);
+    await client.transitionCanonicalOrderStatus({
+      tenantId: 't1',
+      internalOrderId: 'ord-1',
+      targetNormalizedStatus: 'SHIPPED',
+    });
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('lets the failure through when sales refuses the cancel, so the job retries', async () => {
+    process.env.SALES_SERVICE_URL = 'http://sales:3000/';
+    process.env.INTERNAL_S2S_TOKEN = 'tok';
+    const post = jest.fn(async () => {
+      throw new Error('409');
+    });
+    const client = new SalesOrderClient({
+      post,
+    } as unknown as InternalHttpClient);
+    await expect(
+      client.transitionCanonicalOrderStatus({
+        tenantId: 't1',
+        internalOrderId: 'ord-1',
+        targetNormalizedStatus: 'CANCELLED',
+      }),
+    ).rejects.toThrow('409');
+  });
 });

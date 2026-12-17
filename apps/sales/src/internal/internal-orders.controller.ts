@@ -3,7 +3,10 @@ import {
   Body,
   Controller,
   Headers,
+  HttpCode,
   HttpStatus,
+  Param,
+  ParseUUIDPipe,
   Post,
   Res,
   UseFilters,
@@ -13,7 +16,10 @@ import { ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Public } from '@pbl/auth';
 import { TenantContext } from '@pbl/common';
 import type { Response } from 'express';
-import { InternalOmnichannelOrderDto } from '../modules/orders/m3-orders.dto';
+import {
+  CancelOrderDto,
+  InternalOmnichannelOrderDto,
+} from '../modules/orders/m3-orders.dto';
 import { M3OrdersService } from '../modules/orders/m3-orders.service';
 import { SalesExceptionFilter } from '../presentation/sales-http-error';
 import { TenantStatusService } from '../tenant-status/tenant-status.service';
@@ -81,5 +87,32 @@ export class InternalOrdersController {
     res.status(result.replayed ? HttpStatus.OK : HttpStatus.CREATED);
     if (result.replayed) res.setHeader('Idempotency-Replayed', 'true');
     return result;
+  }
+
+  /**
+   * The marketplace cancelled the order: cancel it here too and release its stock reservation. A cancelled order
+   * answers 200 again (replay). An order already shipped or completed is refused by the order rules (409).
+   */
+  @Post(':id/cancel')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: '[Internal] Cancel a marketplace order and release its stock',
+  })
+  async cancelOmnichannel(
+    @Headers('x-tenant-id') tenantHeader: string | undefined,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CancelOrderDto,
+  ) {
+    const tenantId = tenantHeader?.trim();
+    if (!tenantId || !UUID.test(tenantId)) {
+      throw new BadRequestException({
+        errorCode: 'MISSING_TENANT_CONTEXT',
+        message:
+          'A valid X-Tenant-Id header (UUID) is required for internal calls',
+      });
+    }
+    return TenantContext.run(tenantId, () =>
+      this.orders.cancelOrder(id, SERVICE_ACTOR_ID, null, dto),
+    );
   }
 }

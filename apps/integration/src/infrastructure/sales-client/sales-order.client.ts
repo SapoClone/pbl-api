@@ -157,9 +157,8 @@ export class SalesOrderClient {
   }
 
   /**
-   * Sales has no endpoint that ingests a marketplace status change (only
-   * confirm and cancel by order id), so this call changes nothing in sales and
-   * says so in the log (deferred, see the phase-2 report).
+   * Pushes a marketplace status change to sales. Only a cancellation is pushed (sales cancels the order and releases
+   * its stock); sales has no endpoint for the other statuses, so those change nothing there and say so in the log.
    */
   async transitionCanonicalOrderStatus(params: {
     tenantId: string;
@@ -172,9 +171,23 @@ export class SalesOrderClient {
       | 'CANCELLED'
       | 'RETURN_REQUESTED';
   }): Promise<CanonicalSalesOrderResult> {
-    this.logger.warn(
-      `Sales status ${params.targetNormalizedStatus} for order ${params.internalOrderId} not pushed: no sales endpoint`,
-    );
+    if (params.targetNormalizedStatus === 'CANCELLED') {
+      try {
+        await this.http.post<unknown>(
+          `${readSalesUrl()}/internal/v1/orders/${params.internalOrderId}/cancel`,
+          { reason: 'MARKETPLACE_CANCELLED' },
+          { headers: { [INTERNAL_TOKEN_HEADER]: readInternalToken() } },
+          { asService: true, tenantId: params.tenantId },
+        );
+      } catch (err) {
+        stripInternalToken(err);
+        throw err;
+      }
+    } else {
+      this.logger.warn(
+        `Sales status ${params.targetNormalizedStatus} for order ${params.internalOrderId} not pushed: no sales endpoint`,
+      );
+    }
     const t = params.targetNormalizedStatus;
     return {
       internalOrderId: params.internalOrderId,
