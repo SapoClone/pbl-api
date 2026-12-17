@@ -20,6 +20,7 @@ import { ConnectionsService } from './modules/connections/connections.service';
 import { WooCommerceConnectService } from './modules/connections/woocommerce-connect.service';
 import { ReconciliationController } from './modules/reconciliation/reconciliation.controller';
 import { ReconciliationService } from './modules/reconciliation/reconciliation.service';
+import { SkuAutoMatchService } from './modules/sku-mapping/sku-auto-match.service';
 import { SkuMappingController } from './modules/sku-mapping/sku-mapping.controller';
 import { SkuMappingService } from './modules/sku-mapping/sku-mapping.service';
 import { SyncJobsController } from './modules/sync-jobs/sync-jobs.controller';
@@ -164,6 +165,14 @@ const mockConnectionsService = {
   })),
 };
 
+const mockSkuAutoMatchService = {
+  autoMatch: jest.fn(async (_actorId: string, dto: any) => ({
+    dryRun: dto.dryRun !== false,
+    connectionId: dto.connectionId,
+    suggestions: [],
+  })),
+};
+
 const mockSkuMappingService = {
   createMapping: jest.fn(async (_actorId: string, dto: any) => ({
     id: MAP_ID,
@@ -261,6 +270,7 @@ const mockWebhooksService = {
   providers: [
     { provide: ConnectionsService, useValue: mockConnectionsService },
     { provide: SkuMappingService, useValue: mockSkuMappingService },
+    { provide: SkuAutoMatchService, useValue: mockSkuAutoMatchService },
     { provide: SyncJobsService, useValue: mockSyncJobsService },
     { provide: ConflictsService, useValue: mockConflictsService },
     { provide: ReconciliationService, useValue: mockReconciliationService },
@@ -476,6 +486,13 @@ describe('M6 Integration HTTP Controllers, RBAC & Webhook Ingress E2E', () => {
       'channels.create',
       201,
     ],
+    [
+      'post',
+      `${API}/sku-mappings/auto-match`,
+      { connectionId: CONN_ID },
+      'channels.create',
+      200,
+    ],
     ['get', `${API}/sku-mappings`, undefined, 'channels.view', 200],
     ['get', `${API}/sku-mappings/${MAP_ID}`, undefined, 'channels.view', 200],
     ['patch', `${API}/sku-mappings/${MAP_ID}`, {}, 'channels.update', 200],
@@ -555,7 +572,7 @@ describe('M6 Integration HTTP Controllers, RBAC & Webhook Ingress E2E', () => {
     return body === undefined ? req : req.send(body);
   };
 
-  describe('permission matrix (28 protected routes; the webhook is public)', () => {
+  describe('permission matrix (29 protected routes; the webhook is public)', () => {
     it.each(ROUTES)('%s %s', async (method, path, body, code, ok) => {
       const wrong =
         code === 'channels.view' ? 'channels.delete' : 'channels.view';

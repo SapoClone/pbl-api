@@ -28,6 +28,7 @@ import { InventorySyncService } from './inventory-sync/inventory-sync.service';
 import { OrderSyncService } from './order-sync/order-sync.service';
 import { ReconciliationController } from './reconciliation/reconciliation.controller';
 import { ReconciliationService } from './reconciliation/reconciliation.service';
+import { SkuAutoMatchService } from './sku-mapping/sku-auto-match.service';
 import { SkuMappingController } from './sku-mapping/sku-mapping.controller';
 import { SkuMappingService } from './sku-mapping/sku-mapping.service';
 import { SyncJobsController } from './sync-jobs/sync-jobs.controller';
@@ -65,6 +66,7 @@ import { WebhooksService } from './webhooks/webhooks.service';
     WooCommerceConnectService,
     ConnectionsService,
     SkuMappingService,
+    SkuAutoMatchService,
     OrderSyncService,
     InventorySyncService,
     SyncJobsService,

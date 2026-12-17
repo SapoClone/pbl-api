@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -18,7 +19,12 @@ import {
 } from '@pbl/auth';
 import { rethrowIntegrationHttpError } from '../../presentation/integration-http-error';
 import { BranchScopeService } from '../branch-scope/branch-scope.service';
-import { CreateSkuMappingDto, UpdateSkuMappingDto } from './sku-mapping.dto';
+import { SkuAutoMatchService } from './sku-auto-match.service';
+import {
+  AutoMatchSkuMappingsDto,
+  CreateSkuMappingDto,
+  UpdateSkuMappingDto,
+} from './sku-mapping.dto';
 import { SkuMappingService } from './sku-mapping.service';
 
 @ApiTags('integration-sku-mappings')
@@ -27,6 +33,7 @@ import { SkuMappingService } from './sku-mapping.service';
 export class SkuMappingController {
   constructor(
     private readonly skuMappingService: SkuMappingService,
+    private readonly autoMatch: SkuAutoMatchService,
     private readonly scope: BranchScopeService,
   ) {}
 
@@ -43,6 +50,26 @@ export class SkuMappingController {
     try {
       await this.scope.assertConnection(branches, dto.connectionId);
       return await this.skuMappingService.createMapping(ctx.userId, dto);
+    } catch (error) {
+      rethrowIntegrationHttpError(error);
+    }
+  }
+
+  @Post('auto-match')
+  @HttpCode(200)
+  @RequirePermission('channels.create')
+  @ApiOperation({
+    summary:
+      'Scan the marketplace listing and suggest catalog matches (dryRun, default), or create the selected mappings (dryRun=false)',
+  })
+  async autoMatchMappings(
+    @AllowedBranches() branches: string[] | null,
+    @CurrentContext() ctx: AuthenticatedContext,
+    @Body() dto: AutoMatchSkuMappingsDto,
+  ) {
+    try {
+      await this.scope.assertConnection(branches, dto.connectionId);
+      return await this.autoMatch.autoMatch(ctx.userId, dto);
     } catch (error) {
       rethrowIntegrationHttpError(error);
     }
