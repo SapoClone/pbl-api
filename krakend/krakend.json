@@ -19567,6 +19567,7 @@
     {
       "endpoint": "/integration/api/v1/integrations/connections/{id}/sync/orders",
       "method": "POST",
+      "timeout": "30s",
       "output_encoding": "no-op",
       "input_headers": [
         "Authorization",
@@ -19641,6 +19642,7 @@
     {
       "endpoint": "/integration/api/v1/integrations/connections/{id}/sync/inventory",
       "method": "POST",
+      "timeout": "30s",
       "output_encoding": "no-op",
       "input_headers": [
         "Authorization",
@@ -19715,6 +19717,7 @@
     {
       "endpoint": "/integration/api/v1/integrations/connections/{id}/sync/products",
       "method": "POST",
+      "timeout": "30s",
       "output_encoding": "no-op",
       "input_headers": [
         "Authorization",
