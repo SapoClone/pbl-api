@@ -115,7 +115,9 @@ export class SalesOrderClient {
         {
           branchId: cmd.branchId,
           warehouseId: cmd.warehouseId ?? undefined,
-          channelType: 'MARKETPLACE',
+          // a WooCommerce store is the shop's own website, not a marketplace
+          channelType:
+            cmd.provider === 'WOOCOMMERCE' ? 'ONLINE' : 'MARKETPLACE',
           sourceConnectionId: cmd.connectionId,
           externalOrderId: cmd.externalOrderId,
           customerName: cmd.buyerName,

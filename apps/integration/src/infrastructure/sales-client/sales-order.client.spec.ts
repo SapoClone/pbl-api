@@ -43,6 +43,28 @@ describe('SalesOrderClient', () => {
     expect(options).toEqual({ asService: true, tenantId: cmd.tenantId });
   });
 
+  it.each([
+    ['SHOPEE', 'MARKETPLACE'],
+    ['LAZADA', 'MARKETPLACE'],
+    ['WOOCOMMERCE', 'ONLINE'],
+  ] as const)(
+    'creates a %s order as a %s order',
+    async (provider, channelType) => {
+      process.env.SALES_SERVICE_URL = 'http://sales:3000';
+      process.env.INTERNAL_S2S_TOKEN = 'tok';
+      const post = jest.fn(async () => ({
+        data: { order: { id: 'ord-1', code: 'HD1' } },
+      }));
+      const client = new SalesOrderClient({
+        post,
+      } as unknown as InternalHttpClient);
+      await client.createOrRecoverOmnichannelOrder({ ...cmd, provider });
+      const [, body] = post.mock.calls[0] as unknown as any[];
+      expect(body.channelType).toBe(channelType);
+      expect(body.sourceConnectionId).toBe('c1');
+    },
+  );
+
   it('sends money to sales as JSON numbers', async () => {
     process.env.SALES_SERVICE_URL = 'http://sales:3000/';
     process.env.INTERNAL_S2S_TOKEN = 'tok';
