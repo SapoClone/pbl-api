@@ -72,6 +72,22 @@ export class StaffScheduleController {
 
   @ApiAuth({
     type: StaffScheduleResDto,
+    summary:
+      'My own shifts running now: any member may ask, so the register can warn an unscheduled seller',
+  })
+  @Get('on-duty/me')
+  async myShiftsNow(
+    @CurrentTenant() _tenantId: string,
+    @CurrentUser('id') accountId: string,
+    @Query() query: OnDutyReqDto,
+    @AllowedBranches() allowed: string[] | null,
+  ): Promise<{ at: string; data: StaffScheduleResDto[] }> {
+    const { at, data } = await this.service.onDuty(query, allowed);
+    return { at, data: data.filter((s) => s.accountId === accountId) };
+  }
+
+  @ApiAuth({
+    type: StaffScheduleResDto,
     summary: 'Create a shift, one row per weekday (staff.update)',
     statusCode: HttpStatus.CREATED,
   })
