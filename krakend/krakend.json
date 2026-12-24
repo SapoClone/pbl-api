@@ -3,7 +3,7 @@
   "version": 3,
   "name": "pbl6-local-gateway",
   "port": 8080,
-  "timeout": "10s",
+  "timeout": "30s",
   "cache_ttl": "0s",
   "plugin": {
     "pattern": ".so",

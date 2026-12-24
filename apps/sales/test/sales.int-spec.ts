@@ -25,6 +25,7 @@ import {
   initializeDatabase,
 } from '@pbl/events';
 import { randomUUID } from 'crypto';
+import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 import { uniqueSchema, useDatabase } from '../../../libs/events/test/it-env';
 import { BranchProjectionEntity } from '../src/branches/branch-projection.entity';
@@ -743,6 +744,77 @@ describe('sales (Postgres)', () => {
       expect(rejected).toHaveLength(45);
       expect(availableUnits).toBe(0);
       expect(await dataSource.getRepository(OrderEntity).count()).toBe(5);
+    });
+
+    it('a one-line cash sale stays within its budget of database round trips', async () => {
+      const reservationId = randomUUID();
+      inventory.reserveWarehouseStock.mockResolvedValue({
+        status: 'HELD',
+        replayed: false,
+        reservation: { reservationId, state: 'HELD', lines: [] },
+      });
+      // the database is ~190 ms away in production: every sequential query is felt at the counter
+      const query = jest.spyOn(Client.prototype, 'query');
+      try {
+        const sale = await as(TENANT_A, () =>
+          checkoutService.checkout(
+            ACCOUNT,
+            ['orders.create'],
+            ALL,
+            randomUUID(),
+            {
+              branchId: BRANCH_A,
+              warehouseId: WAREHOUSE_A,
+              lines: [{ variantId: VARIANT_A, qty: 1 }],
+              paymentMethod: 'CASH',
+            },
+          ),
+        );
+        expect(sale.state).toBe('CONFIRMED');
+        expect(query.mock.calls.length).toBeLessThanOrEqual(43);
+      } finally {
+        query.mockRestore();
+      }
+    });
+
+    it('a sale that fails after its stock was held keeps the reservation for recovery', async () => {
+      const reservationId = randomUUID();
+      inventory.reserveWarehouseStock.mockResolvedValue({
+        status: 'HELD',
+        replayed: false,
+        reservation: { reservationId, state: 'HELD', lines: [] },
+      });
+      const finalize = jest
+        .spyOn(EventOutbox.prototype, 'add')
+        .mockRejectedValueOnce(new Error('connection lost'));
+      const key = randomUUID();
+      const sell = () =>
+        as(TENANT_A, () =>
+          checkoutService.checkout(ACCOUNT, ['orders.create'], ALL, key, {
+            branchId: BRANCH_A,
+            warehouseId: WAREHOUSE_A,
+            lines: [{ variantId: VARIANT_A, qty: 1 }],
+            paymentMethod: 'CASH',
+          }),
+        );
+      await expect(sell()).rejects.toThrow('connection lost');
+      finalize.mockRestore();
+
+      const [wf] = await dataSource
+        .getRepository(CheckoutWorkflowEntity)
+        .find();
+      expect(wf.reservationId).toBe(reservationId);
+      expect(await dataSource.getRepository(OrderEntity).count()).toBe(0);
+
+      inventory.getWarehouseReservation.mockResolvedValue({
+        reservationId,
+        state: 'COMMITTED',
+      });
+      const again = await sell();
+      expect(again.state).toBe('CONFIRMED');
+      expect(inventory.reserveWarehouseStock).toHaveBeenCalledTimes(1);
+      expect(inventory.commitWarehouseReservation).toHaveBeenCalledTimes(1);
+      expect(await dataSource.getRepository(OrderEntity).count()).toBe(1);
     });
 
     it('Test B & C: 20 concurrent duplicate POS checkouts with same Idempotency-Key create 1 order, and mismatched payload returns 409 IDEMPOTENCY_CONFLICT', async () => {

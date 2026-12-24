@@ -117,6 +117,7 @@ describe('pinoLoggerOptions', () => {
       expect.arrayContaining([
         'req.headers.authorization',
         'req.headers.cookie',
+        'req.headers["x-internal-token"]',
       ]),
     );
   });

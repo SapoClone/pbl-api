@@ -17,7 +17,7 @@ describe('InventoryClient', () => {
     client = new InventoryClient(http as never);
   });
 
-  it('sends the hold to the internal route with a short timeout', async () => {
+  it('sends the hold to the internal route with a bounded timeout', async () => {
     http.post.mockResolvedValue({ status: 201, data: {} });
 
     await client.reserve('o1', 'b1', lines);
@@ -25,7 +25,7 @@ describe('InventoryClient', () => {
     expect(http.post).toHaveBeenCalledWith(
       '/internal/reservations',
       { orderId: 'o1', branchId: 'b1', lines },
-      expect.objectContaining({ timeout: 3000 }),
+      expect.objectContaining({ timeout: 10_000 }),
     );
   });
 
@@ -102,7 +102,7 @@ describe('InventoryClient', () => {
     await expect(client.release('o1')).resolves.toBeUndefined();
     expect(http.delete).toHaveBeenCalledWith(
       '/internal/reservations/o1',
-      expect.objectContaining({ timeout: 3000 }),
+      expect.objectContaining({ timeout: 10_000 }),
     );
   });
 
