@@ -7,6 +7,7 @@ import {
   HttpStatus,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
   Res,
@@ -28,6 +29,7 @@ import {
   CreateChannelConnectionDto,
   LazadaOAuthCallbackQueryDto,
   RefreshConnectionTokenDto,
+  UpdateChannelConnectionDto,
 } from './connections.dto';
 import { ConnectionsService } from './connections.service';
 import { WooCommerceConnectService } from './woocommerce-connect.service';
@@ -126,6 +128,30 @@ export class ConnectionsController {
     try {
       await this.scope.assertConnection(branches, id);
       return await this.connectionsService.getConnectionHealth(id);
+    } catch (error) {
+      rethrowIntegrationHttpError(error);
+    }
+  }
+
+  @Patch(':id')
+  @RequirePermission('channels.update')
+  @ApiOperation({
+    summary:
+      'Change the name, warehouse and stock push settings of a connection',
+  })
+  async updateConnection(
+    @AllowedBranches() branches: string[] | null,
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentContext() ctx: AuthenticatedContext,
+    @Body() dto: UpdateChannelConnectionDto,
+  ) {
+    try {
+      await this.scope.assertConnection(branches, id);
+      return await this.connectionsService.updateConnection(
+        id,
+        ctx.userId,
+        dto,
+      );
     } catch (error) {
       rethrowIntegrationHttpError(error);
     }

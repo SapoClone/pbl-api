@@ -337,11 +337,14 @@ export class ProviderRateLimiterService {
       });
       return result;
     } catch (error) {
-      this.recordFailure(circuit);
       const code =
         error instanceof IntegrationDomainError
           ? error.code
           : 'PROVIDER_CALL_FAILED';
+      // a refused SKU is an answer: the shop works, and the other SKUs and the orders must go on
+      if (code !== IntegrationDomainErrorCode.INVENTORY_PUBLICATION_CONFLICT) {
+        this.recordFailure(circuit);
+      }
       await this.logProviderRequest({
         ...params,
         httpStatus:

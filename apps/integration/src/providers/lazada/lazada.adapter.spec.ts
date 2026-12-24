@@ -298,6 +298,18 @@ describe('LazadaHttpClient & LazadaProviderAdapter (Signing & Open Platform Cont
         return;
       }
 
+      if (apiPath === '/product/stock/sellable/update') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            code: '0',
+            data: {},
+            request_id: 'lzd-req-stock-1',
+          }),
+        );
+        return;
+      }
+
       if (apiPath === '/products/get') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(
@@ -761,5 +773,92 @@ describe('LazadaHttpClient & LazadaProviderAdapter (Signing & Open Platform Cont
         lineDiscount: 0,
       },
     ]);
+  });
+
+  describe('publishInventoryStock against the live API', () => {
+    let adapter: LazadaProviderAdapter;
+    beforeEach(() => {
+      adapter = new LazadaProviderAdapter(
+        new ProviderRateLimiterService({ transaction: jest.fn() } as any),
+        new LazadaHttpClient({
+          apiBaseUrl: baseUrl,
+          liveEnabled: true,
+          retryDelayMs: 0,
+        }),
+      );
+    });
+
+    const push = (quantity = 7, externalSkuCode: string | null = 'TEE-M') =>
+      adapter.publishInventoryStock({
+        tenantId: TENANT_ID,
+        connectionId: CONNECTION_ID,
+        externalShopId: SHOP_ID,
+        externalItemId: '99001122',
+        externalSkuId: '88001122',
+        externalSkuCode,
+        quantity,
+        stockVersion: 3,
+        accessToken: ACCESS_TOKEN,
+        partnerSecret: APP_SECRET,
+        partnerId: APP_KEY,
+      });
+
+    it('sends only the sellable quantity of the mapped SKU and reports what Lazada accepted', async () => {
+      const result = await push(7, 'TEE&<M>');
+
+      expect(recordedRequests.map((r) => r.pathname)).toEqual([
+        '/product/stock/sellable/update',
+      ]);
+      expect(recordedRequests[0].query.payload).toBe(
+        '<Request><Product><Skus><Sku><ItemId>99001122</ItemId><SkuId>88001122</SkuId><SellerSku>TEE&amp;&lt;M&gt;</SellerSku><SellableQuantity>7</SellableQuantity></Sku></Skus></Product></Request>',
+      );
+      expect(result).toMatchObject({
+        confirmedQuantity: 7,
+        providerRequestId: 'lzd-req-stock-1',
+        liveExecuted: true,
+      });
+    });
+
+    it('fails with the reason Lazada gives for the SKU', async () => {
+      nextErrorResponse = {
+        body: {
+          code: '501',
+          type: 'ISP',
+          message: 'E501: Update product failed',
+          detail: [{ seller_sku: 'TEE-M', message: 'SKU_NOT_EXIST' }],
+          request_id: 'lzd-req-stock-err',
+        },
+      };
+
+      await expect(push()).rejects.toMatchObject({
+        code: IntegrationDomainErrorCode.INVENTORY_PUBLICATION_CONFLICT,
+        message: expect.stringContaining('SKU_NOT_EXIST'),
+      });
+    });
+
+    it('keeps the shop working after many refused SKUs', async () => {
+      for (let i = 0; i < 6; i += 1) {
+        nextErrorResponse = { body: { code: '501', message: 'refused' } };
+        await expect(push()).rejects.toMatchObject({
+          code: IntegrationDomainErrorCode.INVENTORY_PUBLICATION_CONFLICT,
+        });
+      }
+
+      await expect(push()).resolves.toMatchObject({ confirmedQuantity: 7 });
+    });
+
+    it('treats code 901 as a rate limit', async () => {
+      nextErrorResponse = {
+        body: {
+          code: '901',
+          type: 'ISP',
+          message: 'Limit service request speed in server side temporarily.',
+        },
+      };
+
+      await expect(push()).rejects.toMatchObject({
+        code: IntegrationDomainErrorCode.PROVIDER_RATE_LIMITED,
+      });
+    });
   });
 });

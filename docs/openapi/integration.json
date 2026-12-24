@@ -337,6 +337,50 @@
           "integration-connections"
         ]
       },
+      "patch": {
+        "operationId": "ConnectionsController_updateConnection",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateChannelConnectionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Change the name, warehouse and stock push settings of a connection",
+        "tags": [
+          "integration-connections"
+        ]
+      },
       "delete": {
         "operationId": "ConnectionsController_disconnectConnection",
         "parameters": [
@@ -2053,6 +2097,31 @@
           "branchId",
           "warehouseId"
         ]
+      },
+      "UpdateChannelConnectionDto": {
+        "type": "object",
+        "properties": {
+          "shopName": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "warehouseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "safetyStockBuffer": {
+            "type": "number",
+            "minimum": 0
+          },
+          "stockAllocationPercent": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "autoSyncInventory": {
+            "type": "boolean"
+          }
+        }
       },
       "AuthorizeChannelConnectionDto": {
         "type": "object",

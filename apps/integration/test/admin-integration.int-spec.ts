@@ -23,6 +23,7 @@ import { AllowSyncJobSchedulerSelect1792500000000 } from '../src/migrations/1792
 import { CreateTenantStatus1793100000420 } from '../src/migrations/1793100000420-create-tenant-status';
 import { AddAdminReadAndProjections1793300000000 } from '../src/migrations/1793300000000-add-admin-read-and-projections';
 import { AddConnectionRemovedAt1793500000000 } from '../src/migrations/1793500000000-add-connection-removed-at';
+import { AddAutoSyncInventory1793800000000 } from '../src/migrations/1793800000000-add-auto-sync-inventory';
 import { AdminIntegrationService } from '../src/modules/admin/admin-integration.service';
 import { ConnectionsService } from '../src/modules/connections/connections.service';
 import { NameProjectionHandler } from '../src/projections/name-projection.handler';
@@ -155,6 +156,7 @@ describe('integration admin read path and disconnect (Postgres, restricted role)
           ...CONSUMER_MIGRATIONS,
           CreateM6IntegrationCore1791900000200,
           AddConnectionRemovedAt1793500000000,
+          AddAutoSyncInventory1793800000000,
           AllowSyncJobSchedulerSelect1792500000000,
           CreateTenantStatus1793100000420,
           AddAdminReadAndProjections1793300000000,

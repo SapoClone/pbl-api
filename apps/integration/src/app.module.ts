@@ -16,6 +16,7 @@ import { CreateTenantStatus1793100000420 } from './migrations/1793100000420-crea
 import { AddAdminReadAndProjections1793300000000 } from './migrations/1793300000000-add-admin-read-and-projections';
 import { AllowWooCommerceProvider1793400000000 } from './migrations/1793400000000-allow-woocommerce-provider';
 import { AddConnectionRemovedAt1793500000000 } from './migrations/1793500000000-add-connection-removed-at';
+import { AddAutoSyncInventory1793800000000 } from './migrations/1793800000000-add-auto-sync-inventory';
 import { IntegrationCoreModule } from './modules/integration-core.module';
 import { SyncJobWorker } from './modules/sync-jobs/sync-job-worker';
 import {
@@ -53,6 +54,7 @@ import { TenantStatusEntity } from './tenant-status/tenant-status.entity';
         AddAdminReadAndProjections1793300000000,
         AllowWooCommerceProvider1793400000000,
         AddConnectionRemovedAt1793500000000,
+        AddAutoSyncInventory1793800000000,
       ],
     }),
     PblEventsModule.forRoot({ service: 'integration' }),

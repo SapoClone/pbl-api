@@ -1,4 +1,5 @@
 import {
+  IsBoolean,
   IsIn,
   IsInt,
   IsNotEmpty,
@@ -64,6 +65,33 @@ export class CreateChannelConnectionDto {
   @IsString()
   @MaxLength(512)
   refreshToken?: string;
+}
+
+export class UpdateChannelConnectionDto {
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(160)
+  shopName?: string;
+
+  @IsOptional()
+  @IsUUID()
+  warehouseId?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  safetyStockBuffer?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(100)
+  stockAllocationPercent?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  autoSyncInventory?: boolean;
 }
 
 export class AuthorizeChannelConnectionDto {

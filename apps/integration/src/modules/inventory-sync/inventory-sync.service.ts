@@ -32,6 +32,8 @@ export interface PublishVariantStockInput {
   reservedQty: number;
   stockVersion: number;
   connectionId?: string;
+  /** The store asked for this push, so it also goes to shops that do not follow the stock by themselves */
+  requestedByStore?: boolean;
 }
 
 export interface PublishVariantStockResult {
@@ -46,6 +48,7 @@ export interface PublishVariantStockResult {
     targetPublishedQty: number;
     status: 'SUCCEEDED' | 'STALE_SKIPPED' | 'FAILED' | 'UNKNOWN_OUTCOME';
     reason?: string;
+    errorCode?: string;
   }>;
 }
 
@@ -140,6 +143,17 @@ export class InventorySyncService {
           where: { id: mapping.connectionId, tenantId: input.tenantId },
         });
         if (!conn || conn.status !== 'CONNECTED') {
+          continue;
+        }
+        if (!conn.autoSyncInventory && !input.requestedByStore) {
+          continue;
+        }
+        // a shop sells from its own warehouse: the stock of another one says nothing about it
+        if (
+          conn.warehouseId &&
+          input.warehouseId &&
+          conn.warehouseId !== input.warehouseId
+        ) {
           continue;
         }
 
@@ -396,6 +410,8 @@ export class InventorySyncService {
           targetPublishedQty: item.pub.targetPublishedQty,
           status,
           reason: errMsg,
+          errorCode:
+            error instanceof IntegrationDomainError ? error.code : undefined,
         });
       }
     }
@@ -409,24 +425,36 @@ export class InventorySyncService {
 
   /**
    * Synchronizes all active mappings for a connection against current `integration_stock_projections`.
+   * Every SKU is tried; if the shop did not take all of them it throws, so that the job does not report success.
    */
   async syncAllInventoryForConnection(
     tenantId: string,
     connectionId: string,
   ): Promise<{ syncedVariants: number }> {
-    const mappings = await this.dataSource.transaction(async (em) => {
-      await em.query(`SELECT set_config('app.tenant_id', $1, true)`, [
-        tenantId,
-      ]);
-      return em.getRepository(SkuMappingEntity).find({
-        where: { tenantId, connectionId, status: 'ACTIVE' },
+    const { mappings, publications, warehouseId } =
+      await this.dataSource.transaction(async (em) => {
+        await em.query(`SELECT set_config('app.tenant_id', $1, true)`, [
+          tenantId,
+        ]);
+        const conn = await em
+          .getRepository(ChannelConnectionEntity)
+          .findOne({ where: { id: connectionId, tenantId } });
+        return {
+          mappings: await em.getRepository(SkuMappingEntity).find({
+            where: { tenantId, connectionId, status: 'ACTIVE' },
+          }),
+          publications: await em
+            .getRepository(ChannelInventoryPublicationEntity)
+            .find({ where: { tenantId, connectionId } }),
+          warehouseId: conn?.warehouseId ?? undefined,
+        };
       });
-    });
 
     const variantIds = Array.from(
       new Set(mappings.map((m) => m.internalVariantId)),
     );
     let syncedVariants = 0;
+    const refused: PublishVariantStockResult['publications'] = [];
 
     for (const variantId of variantIds) {
       const proj = await this.dataSource.transaction(async (em) => {
@@ -434,21 +462,48 @@ export class InventorySyncService {
           tenantId,
         ]);
         return em.getRepository(IntegrationStockProjectionEntity).findOne({
-          where: { tenantId, skuId: variantId },
+          where: { tenantId, skuId: variantId, warehouseId },
         });
       });
+      const lastVersion = Math.max(
+        0,
+        ...publications
+          .filter((p) => p.internalVariantId === variantId)
+          .map((p) => Number(p.stockVersion)),
+      );
       if (proj) {
-        await this.recordStockChangeAndPublish({
+        const result = await this.recordStockChangeAndPublish({
           tenantId,
           internalVariantId: variantId,
           warehouseId: proj.warehouseId,
           onHandQty: Number(proj.onHandQty),
           reservedQty: Number(proj.reservedQty),
-          stockVersion: Number(proj.stockVersion) + 1,
+          stockVersion: Math.max(Number(proj.stockVersion), lastVersion) + 1,
           connectionId,
+          requestedByStore: true,
         });
-        syncedVariants += 1;
+        const failed = result.publications.filter(
+          (p) => p.status === 'FAILED' || p.status === 'UNKNOWN_OUTCOME',
+        );
+        refused.push(...failed);
+        if (failed.length === 0) syncedVariants += 1;
       }
+    }
+
+    if (refused.length > 0) {
+      // one that may pass later decides, so that the job is tried again
+      const first =
+        refused.find(
+          (p) =>
+            p.errorCode !==
+            IntegrationDomainErrorCode.INVENTORY_PUBLICATION_CONFLICT,
+        ) ?? refused[0];
+      throw new IntegrationDomainError(
+        (first.errorCode as IntegrationDomainErrorCode | undefined) ??
+          IntegrationDomainErrorCode.PROVIDER_UNAVAILABLE,
+        `${refused.length} SKU not updated, ${syncedVariants} updated. ${first.externalItemId}: ${first.reason}`,
+        502,
+      );
     }
 
     return { syncedVariants };
