@@ -12,6 +12,7 @@ import {
 
 import { M5_FINANCE_ENTITIES } from './infrastructure/persistence/finance.entities';
 import { CreateM5FinanceCore1791900000200 } from './migrations/1791900000200-create-m5-finance-core';
+import { SyncFinanceCodeCounters1793700000000 } from './migrations/1793700000000-sync-finance-code-counters';
 import { FinanceCoreModule } from './modules/finance-core.module';
 
 @Module({
@@ -35,6 +36,7 @@ import { FinanceCoreModule } from './modules/finance-core.module';
         ...PRODUCER_MIGRATIONS,
         ...CONSUMER_MIGRATIONS,
         CreateM5FinanceCore1791900000200,
+        SyncFinanceCodeCounters1793700000000,
       ],
     }),
     PblEventsModule.forRoot({ service: 'finance' }),
