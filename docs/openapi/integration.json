@@ -1962,7 +1962,8 @@
           "siteUrl",
           "consumerKey",
           "consumerSecret",
-          "branchId"
+          "branchId",
+          "warehouseId"
         ]
       },
       "CreateChannelConnectionDto": {
@@ -2020,7 +2021,8 @@
         },
         "required": [
           "provider",
-          "branchId"
+          "branchId",
+          "warehouseId"
         ]
       },
       "AuthorizeChannelConnectionDto": {
