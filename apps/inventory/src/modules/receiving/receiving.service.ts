@@ -130,6 +130,21 @@ export class ReceivingService {
       a.skuId.localeCompare(b.skuId),
     );
 
+    // Sales does not know the cost of what comes back: zero would pull the average down
+    if (dto.sourceType === 'RETURN') {
+      const costs: { skuId: string; cost: string }[] = await em.query(
+        `SELECT sku_id AS "skuId", avg_unit_cost AS "cost"
+         FROM ${prefix}"stock_balance"
+         WHERE tenant_id = $1 AND warehouse_id = $2 AND sku_id = ANY($3::uuid[])`,
+        [tenantId, dto.warehouseId, sortedLines.map((line) => line.skuId)],
+      );
+      for (const line of sortedLines) {
+        if (line.unitCostVnd > 0n) continue;
+        const current = costs.find((row) => row.skuId === line.skuId);
+        line.unitCostVnd = parseMoneyToVnd(String(current?.cost ?? '0'));
+      }
+    }
+
     const receiptId = randomUUID();
     const code = dto.code
       ? normalizeInventoryCode(dto.code, 'receipt code')
