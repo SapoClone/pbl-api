@@ -13,7 +13,11 @@ export function pinoLoggerOptions(serviceName: string): Params {
       genReqId,
       base: { service: serviceName },
       redact: {
-        paths: ['req.headers.authorization', 'req.headers.cookie'],
+        paths: [
+          'req.headers.authorization',
+          'req.headers.cookie',
+          'req.headers["x-internal-token"]',
+        ],
         censor: '**REDACTED**',
       },
     },
