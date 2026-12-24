@@ -37,8 +37,8 @@ export type WarehouseReservationClientResult =
       shortages: WarehouseStockShortage[];
     };
 
-/** The call is short: a sale waiting on stock is a customer waiting at the counter */
-const TIMEOUT_MS = 3000;
+/** Holding or committing a cart takes about 1 s a line against the distant production database */
+const TIMEOUT_MS = 10_000;
 const BREAKER_THRESHOLD = 5;
 const BREAKER_OPEN_MS = 10_000;
 

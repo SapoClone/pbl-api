@@ -11,7 +11,7 @@ import {
 } from '@pbl/contracts';
 import { EventOutbox } from '@pbl/events';
 import { createHash, randomUUID } from 'node:crypto';
-import { DataSource, In, QueryFailedError } from 'typeorm';
+import { DataSource, In, Not, QueryFailedError } from 'typeorm';
 import { completedEventExtras } from '../../common/order-events';
 import {
   CalculatedOrderQuote,
@@ -176,6 +176,35 @@ export class CheckoutService {
     const requestSha256 = hashPosCheckoutPayload(dto);
     const prefix = getSchemaPrefix(this.dataSource);
 
+    // The reads of steps 0 and 1 do not depend on each other and run together: with a distant
+    // database, one after the other they alone cost seconds. They are awaited in order below, so
+    // the first failure reported stays the same.
+    const primaryRole = discountTierFor(permissions);
+    const shiftCheck = this.validateBranchAndShift(
+      tenantId,
+      dto.branchId,
+      dto.shiftId,
+    );
+    const warehouseLookup = this.inventoryClient.resolveSaleWarehouse(
+      dto.branchId,
+      dto.warehouseId,
+    );
+    const quoting = this.posService.resolveAndQuoteLines({
+      branchId: dto.branchId,
+      customerId: dto.customerId,
+      lines: dto.lines,
+      orderDiscountType: dto.orderDiscountType,
+      orderDiscountValue: dto.orderDiscountValue,
+      couponCode: dto.couponCode,
+      shippingFee: dto.shippingFee,
+      role: primaryRole,
+      permissions,
+      discountApprovedBy: dto.discountApprovedBy,
+      channelType: 'POS',
+    });
+    // an earlier refusal leaves the later ones unawaited: they must not surface as unhandled
+    void Promise.allSettled([shiftCheck, warehouseLookup, quoting]);
+
     // Step 0: Check existing checkout_workflow for idempotency
     const existingWf = await this.findWorkflowByKey(tenantId, idempotencyKey);
     if (existingWf) {
@@ -192,15 +221,12 @@ export class CheckoutService {
     }
 
     // Step 1: Pre-flight validation (branch active, shift open, Catalog price waterfall, discount authority, tenders)
-    await this.validateBranchAndShift(tenantId, dto.branchId, dto.shiftId);
+    await shiftCheck;
 
     // D2: the sale takes its stock from its own branch's warehouse; inventory resolves the
     // branch default, or validates the id the client named (a foreign, central or quarantine
     // warehouse is a 409), before anything is claimed
-    const saleWarehouse = await this.inventoryClient.resolveSaleWarehouse(
-      dto.branchId,
-      dto.warehouseId,
-    );
+    const saleWarehouse = await warehouseLookup;
 
     const redeemPoints = Math.trunc(Number(dto.redeemLoyaltyPoints ?? 0));
     if (redeemPoints > 0 && !dto.customerId) {
@@ -211,20 +237,7 @@ export class CheckoutService {
       );
     }
 
-    const primaryRole = discountTierFor(permissions);
-    const rawQuote = await this.posService.resolveAndQuoteLines({
-      branchId: dto.branchId,
-      customerId: dto.customerId,
-      lines: dto.lines,
-      orderDiscountType: dto.orderDiscountType,
-      orderDiscountValue: dto.orderDiscountValue,
-      couponCode: dto.couponCode,
-      shippingFee: dto.shippingFee,
-      role: primaryRole,
-      permissions,
-      discountApprovedBy: dto.discountApprovedBy,
-      channelType: 'POS',
-    });
+    const rawQuote = await quoting;
 
     const tenderInputs = this.normalizeTenderInputs(dto, rawQuote.grandTotal);
     const tenderSummary = validateOrderTenders(
@@ -334,7 +347,7 @@ export class CheckoutService {
           createdAt: new Date(),
           updatedAt: new Date(),
         });
-        const saved = await em.save(CheckoutWorkflowEntity, wf);
+        await em.insert(CheckoutWorkflowEntity, wf);
 
         // Re-check the shift is still OPEN, with the workflow row already written: the share lock is
         // taken last, so it never waits on a concurrent writer of the same workflow while holding the
@@ -353,7 +366,7 @@ export class CheckoutService {
             );
           }
         }
-        return saved;
+        return wf;
       });
     } catch (error) {
       if (
@@ -442,12 +455,15 @@ export class CheckoutService {
     }
 
     // Step 3: Reserve Stock in Inventory via S2S HTTP (Zero DB transaction held open!)
+    const commitIsNext =
+      tenderSummary.allConfirmed && !dto.simulateFailureAfterReserve;
     const reservationId = await this.executeReserveStep(
       tenantId,
       workflow,
       quote,
       orderId,
       staffId,
+      commitIsNext ? 'COMMITTING_STOCK' : 'STOCK_RESERVED',
     );
 
     if (dto.simulateFailureAfterReserve) {
@@ -511,6 +527,7 @@ export class CheckoutService {
       Boolean(dto.simulateFailureAfterCommit),
       false,
       Boolean(dto.simulateFailureAfterStockCommitBeforeLoyaltyCommit),
+      true,
     );
   }
 
@@ -1201,6 +1218,8 @@ export class CheckoutService {
     quote: PersistedQuoteJson,
     orderId: string,
     actorId = 'system',
+    /** What follows the hold: COMMITTING_STOCK when the commit is next, which saves a write */
+    heldState: 'STOCK_RESERVED' | 'COMMITTING_STOCK' = 'STOCK_RESERVED',
   ): Promise<string> {
     // Coalesce baseQty by variant (inventory's sku_id is the catalog variant id) so multi-line carts with same SKU reserve atomically
     const qtyBySku = new Map<string, bigint>();
@@ -1317,7 +1336,7 @@ export class CheckoutService {
 
     const reservationId = reserveResult.reservation.reservationId;
     await this.updateWorkflowState(tenantId, workflow.id, {
-      state: 'STOCK_RESERVED',
+      state: heldState,
       reservationId,
       quoteJson: quote,
       lastError: null,
@@ -1338,12 +1357,16 @@ export class CheckoutService {
     simulateFailureAfterCommit: boolean,
     alreadyCommitted = false,
     simulateFailureAfterStockCommitBeforeLoyaltyCommit = false,
+    /** The workflow already says COMMITTING_STOCK with this reservation */
+    markedCommitting = false,
   ): Promise<PosCheckoutResult> {
     if (!alreadyCommitted) {
-      await this.updateWorkflowState(tenantId, checkoutId, {
-        state: 'COMMITTING_STOCK',
-        reservationId,
-      });
+      if (!markedCommitting) {
+        await this.updateWorkflowState(tenantId, checkoutId, {
+          state: 'COMMITTING_STOCK',
+          reservationId,
+        });
+      }
 
       try {
         await this.inventoryClient.commitWarehouseReservation(reservationId);
@@ -1389,11 +1412,15 @@ export class CheckoutService {
       }
     }
 
-    await this.updateWorkflowState(tenantId, checkoutId, {
-      state: 'FINALIZING',
-      reservationId,
-      commitConfirmed: true,
-    });
+    // Worth its own write only when another remote step follows. Otherwise the transaction below is
+    // next, and recovery finds the committed reservation through `reservationId`.
+    if (quote.loyaltyHoldId && !quote.loyaltyCommitted) {
+      await this.updateWorkflowState(tenantId, checkoutId, {
+        state: 'FINALIZING',
+        reservationId,
+        commitConfirmed: true,
+      });
+    }
 
     if (simulateFailureAfterStockCommitBeforeLoyaltyCommit) {
       await this.updateWorkflowState(tenantId, checkoutId, {
@@ -1557,7 +1584,7 @@ export class CheckoutService {
         updatedAt: now,
         completedAt: now,
       });
-      await em.save(OrderEntity, orderEntity);
+      await em.insert(OrderEntity, orderEntity);
 
       // Persist immutable order_items snapshots
       const itemEntities: OrderItemEntity[] = quote.lines.map((line) =>
@@ -1590,7 +1617,7 @@ export class CheckoutService {
           refundedAmount: 0,
         }),
       );
-      await em.save(OrderItemEntity, itemEntities);
+      await em.insert(OrderItemEntity, itemEntities);
 
       // Persist order_tenders
       const tenderEntities: OrderTenderEntity[] = tenderSummary.tenders.map(
@@ -1613,7 +1640,7 @@ export class CheckoutService {
             createdAt: now,
           }),
       );
-      await em.save(OrderTenderEntity, tenderEntities);
+      await em.insert(OrderTenderEntity, tenderEntities);
 
       // Persist initial -> completed order_status_history
       const historyEntity = em.create(OrderStatusHistoryEntity, {
@@ -1630,7 +1657,7 @@ export class CheckoutService {
         actorId,
         createdAt: now,
       });
-      await em.save(OrderStatusHistoryEntity, historyEntity);
+      await em.insert(OrderStatusHistoryEntity, historyEntity);
 
       // The cash part of the payment (tendered minus change; card, QR and transfer never) is one entry
       // in the drawer the cashier picked. The cashier is the signed-in user, never the shift's opener.
@@ -1949,26 +1976,12 @@ export class CheckoutService {
       await em.query(`SELECT set_config('app.tenant_id', $1, true)`, [
         tenantId,
       ]);
-      const currentRows: CheckoutWorkflowEntity[] = await em
-        .getRepository(CheckoutWorkflowEntity)
-        .find({
-          where: { id: checkoutId, tenantId },
-          lock: { mode: 'pessimistic_write' },
-        });
-      const current = currentRows[0];
-      if (!current) {
-        return;
-      }
-      if (
-        current.state === 'CONFIRMED' ||
-        current.state === 'COMPLETED' ||
-        current.state === 'CANCELLED' ||
-        current.state === 'REJECTED'
-      ) {
-        return;
-      }
       await em.getRepository(CheckoutWorkflowEntity).update(
-        { id: checkoutId, tenantId },
+        {
+          id: checkoutId,
+          tenantId,
+          state: Not(In(['CONFIRMED', 'COMPLETED', 'CANCELLED', 'REJECTED'])),
+        },
         {
           ...patch,
           updatedAt: new Date(),
