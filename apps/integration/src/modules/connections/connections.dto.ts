@@ -30,9 +30,8 @@ export class CreateChannelConnectionDto {
   @IsUUID()
   branchId!: string;
 
-  @IsOptional()
   @IsUUID()
-  warehouseId?: string;
+  warehouseId!: string;
 
   @IsOptional()
   @IsInt()
@@ -143,7 +142,6 @@ export class ConnectWooCommerceDto {
   @IsUUID()
   branchId!: string;
 
-  @IsOptional()
   @IsUUID()
-  warehouseId?: string;
+  warehouseId!: string;
 }

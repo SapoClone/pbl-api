@@ -37,6 +37,7 @@ const CNF_ID = '55555555-5555-4555-8555-555555555555';
 const RUN_ID = '66666666-6666-4666-8666-666666666666';
 const BRANCH_1 = '1a1a1a1a-1a1a-4a1a-8a1a-1a1a1a1a1a1a';
 const BRANCH_2 = '2b2b2b2b-2b2b-4b2b-8b2b-2b2b2b2b2b2b';
+const WAREHOUSE_1 = '3c3c3c3c-3c3c-4c3c-8c3c-3c3c3c3c3c3c';
 // second set of rows, all in BRANCH_2 (the first set is in BRANCH_1)
 const CONN_2 = '22222222-2222-4222-8222-222222222223';
 const MAP_2 = '33333333-3333-4333-8333-333333333334';
@@ -337,6 +338,7 @@ describe('M6 Integration HTTP Controllers, RBAC & Webhook Ingress E2E', () => {
         externalShopId: 'SHP-SHOP-01',
         shopName: 'Fashion Store A Shopee',
         branchId: '1a1a1a1a-1a1a-4a1a-8a1a-1a1a1a1a1a1a',
+        warehouseId: WAREHOUSE_1,
         webhookSecret: 'super-secret-webhook-key',
         accessToken: 'raw-access-token',
       })
@@ -420,6 +422,7 @@ describe('M6 Integration HTTP Controllers, RBAC & Webhook Ingress E2E', () => {
     externalShopId: 'SHP-SHOP-02',
     shopName: 'Shop',
     branchId: BRANCH_1,
+    warehouseId: WAREHOUSE_1,
     webhookSecret: 'secret',
   };
   const ROUTES: Route[] = [
@@ -432,6 +435,7 @@ describe('M6 Integration HTTP Controllers, RBAC & Webhook Ingress E2E', () => {
         consumerKey: 'ck_x',
         consumerSecret: 'cs_x',
         branchId: BRANCH_1,
+        warehouseId: WAREHOUSE_1,
       },
       'channels.create',
       201,
