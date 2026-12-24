@@ -166,6 +166,10 @@ export class ChannelConnectionEntity {
   @Column({ type: 'varchar', length: 24, default: 'PENDING_AUTH' })
   status!: ConnectionStatus;
 
+  /** Set when the store removes a disconnected shop from its list; cleared when the shop connects again */
+  @Column({ name: 'removed_at', type: 'timestamptz', nullable: true })
+  removedAt!: Date | null;
+
   @Column({ name: 'safety_stock_buffer', type: 'int', default: 0 })
   safetyStockBuffer!: number;
 

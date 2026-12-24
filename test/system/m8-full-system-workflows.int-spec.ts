@@ -121,6 +121,7 @@ import {
 } from '../../apps/integration/src/infrastructure/persistence/integration.entities';
 import { ProviderRateLimiterService } from '../../apps/integration/src/infrastructure/rate-limiting/provider-rate-limiter.service';
 import { CreateM6IntegrationCore1791900000200 } from '../../apps/integration/src/migrations/1791900000200-create-m6-integration-core';
+import { AddConnectionRemovedAt1793500000000 } from '../../apps/integration/src/migrations/1793500000000-add-connection-removed-at';
 import { ConflictsService } from '../../apps/integration/src/modules/conflicts/conflicts.service';
 import { ConnectionsService } from '../../apps/integration/src/modules/connections/connections.service';
 import { InventorySyncService } from '../../apps/integration/src/modules/inventory-sync/inventory-sync.service';
@@ -1112,6 +1113,7 @@ describe('M8 Full-System Distributed Workflows A through G (Real PostgreSQL Acro
           ...PRODUCER_MIGRATIONS,
           ...CONSUMER_MIGRATIONS,
           CreateM6IntegrationCore1791900000200,
+          AddConnectionRemovedAt1793500000000,
           CreateTenantStatus1793100000420,
         ],
       }),

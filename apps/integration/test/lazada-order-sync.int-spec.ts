@@ -30,6 +30,7 @@ import { SalesOrderClient } from '../src/infrastructure/sales-client/sales-order
 import { CreateM6IntegrationCore1791900000200 } from '../src/migrations/1791900000200-create-m6-integration-core';
 import { AllowSyncJobSchedulerSelect1792500000000 } from '../src/migrations/1792500000000-allow-sync-job-scheduler-select';
 import { CreateTenantStatus1793100000420 } from '../src/migrations/1793100000420-create-tenant-status';
+import { AddConnectionRemovedAt1793500000000 } from '../src/migrations/1793500000000-add-connection-removed-at';
 import { BranchScopeService } from '../src/modules/branch-scope/branch-scope.service';
 import { ConflictsService } from '../src/modules/conflicts/conflicts.service';
 import { ConnectionsService } from '../src/modules/connections/connections.service';
@@ -398,6 +399,7 @@ describe('Lazada Sandbox Order Synchronization Vertical Slice (Real PostgreSQL +
           ...PRODUCER_MIGRATIONS,
           ...CONSUMER_MIGRATIONS,
           CreateM6IntegrationCore1791900000200,
+          AddConnectionRemovedAt1793500000000,
           AllowSyncJobSchedulerSelect1792500000000,
           CreateTenantStatus1793100000420,
         ],
