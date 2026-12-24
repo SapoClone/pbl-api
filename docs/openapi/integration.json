@@ -565,6 +565,35 @@
         ]
       }
     },
+    "/api/v1/integrations/connections/{id}/remove": {
+      "post": {
+        "operationId": "ConnectionsController_removeConnection",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Remove a disconnected shop from the store list (history is kept)",
+        "tags": [
+          "integration-connections"
+        ]
+      }
+    },
     "/api/v1/integrations/lazada/callback": {
       "get": {
         "operationId": "LazadaOAuthCallbackController_handleLazadaCallback",
