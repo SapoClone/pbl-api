@@ -78,7 +78,10 @@ describe('StaffScheduleController', () => {
     ).sub as string;
     service.onDuty.mockResolvedValueOnce({
       at: '2026-11-05T01:00:00.000Z',
-      data: [{ id: 'mine', accountId: me }, { id: 'other', accountId: ID }],
+      data: [
+        { id: 'mine', accountId: me },
+        { id: 'other', accountId: ID },
+      ],
     } as never);
     const res = await request(app.getHttpServer())
       .get(`${base}/on-duty/me?branchId=${ID}`)
