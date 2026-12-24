@@ -8,7 +8,7 @@ import {
 } from '@pbl/contracts';
 import { EventOutbox, qualifiedTable } from '@pbl/events';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { DataSource, QueryFailedError } from 'typeorm';
+import { DataSource, IsNull, QueryFailedError } from 'typeorm';
 import { readLazadaConfig } from '../../config/integration.config';
 import {
   ConnectionStatus,
@@ -268,7 +268,7 @@ export class ConnectionsService {
         tenantId,
       ]);
       const conns = await em.getRepository(ChannelConnectionEntity).find({
-        where: { tenantId },
+        where: { tenantId, removedAt: IsNull() },
         order: { createdAt: 'DESC' },
       });
       const creds = await em.getRepository(ConnectionCredentialEntity).find({
@@ -1199,6 +1199,7 @@ export class ConnectionsService {
       await em.save(ConnectionCredentialEntity, cred);
 
       conn.status = 'CONNECTED';
+      conn.removedAt = null;
       conn.branchId = params.branchId;
       if (params.warehouseId !== undefined) {
         conn.warehouseId = params.warehouseId;
@@ -1258,6 +1259,52 @@ export class ConnectionsService {
       'DISCONNECTED',
     );
     return view;
+  }
+
+  /** Takes a disconnected shop out of the store's list. Its order references and SKU mappings stay. */
+  async removeConnection(connectionId: string, actorId: string): Promise<void> {
+    const tenantId = TenantContext.require();
+    await this.dataSource.transaction(async (em) => {
+      await em.query(`SELECT set_config('app.tenant_id', $1, true)`, [
+        tenantId,
+      ]);
+      const conn = await em.getRepository(ChannelConnectionEntity).findOne({
+        where: { id: connectionId, tenantId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!conn) {
+        throw new IntegrationDomainError(
+          IntegrationDomainErrorCode.CHANNEL_CONNECTION_NOT_FOUND,
+          `Channel connection ${connectionId} not found`,
+          404,
+        );
+      }
+      if (conn.removedAt) {
+        return;
+      }
+      if (conn.status !== 'DISCONNECTED') {
+        throw new IntegrationDomainError(
+          IntegrationDomainErrorCode.INVALID_CONNECTION_TRANSITION,
+          `Disconnect ${conn.shopName} before removing it`,
+          409,
+        );
+      }
+      conn.removedAt = new Date();
+      conn.version += 1;
+      await em.save(ChannelConnectionEntity, conn);
+      await em.save(
+        IntegrationAuditLogEntity,
+        em.create(IntegrationAuditLogEntity, {
+          tenantId,
+          connectionId: conn.id,
+          actorId,
+          action: 'CONNECTION_REMOVED',
+          targetType: 'CHANNEL_CONNECTION',
+          targetId: conn.id,
+          metadata: {},
+        }),
+      );
+    });
   }
 
   /**

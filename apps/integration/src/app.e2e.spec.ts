@@ -158,6 +158,7 @@ const mockConnectionsService = {
     refreshed: true,
   })),
   pauseConnection: jest.fn(async () => ({ id: CONN_ID, status: 'PAUSED' })),
+  removeConnection: jest.fn(async () => undefined),
   resumeConnection: jest.fn(async () => ({ id: CONN_ID, status: 'CONNECTED' })),
   disconnectConnection: jest.fn(async () => ({
     id: CONN_ID,
@@ -468,6 +469,13 @@ describe('M6 Integration HTTP Controllers, RBAC & Webhook Ingress E2E', () => {
       200,
     ],
     [
+      'post',
+      `${API}/connections/${CONN_ID}/remove`,
+      {},
+      'channels.delete',
+      204,
+    ],
+    [
       'delete',
       `${API}/connections/${CONN_ID}`,
       undefined,
@@ -572,7 +580,7 @@ describe('M6 Integration HTTP Controllers, RBAC & Webhook Ingress E2E', () => {
     return body === undefined ? req : req.send(body);
   };
 
-  describe('permission matrix (29 protected routes; the webhook is public)', () => {
+  describe('permission matrix (30 protected routes; the webhook is public)', () => {
     it.each(ROUTES)('%s %s', async (method, path, body, code, ok) => {
       const wrong =
         code === 'channels.view' ? 'channels.delete' : 'channels.view';
@@ -644,6 +652,7 @@ describe('M6 Integration HTTP Controllers, RBAC & Webhook Ingress E2E', () => {
         ['post', `${API}/connections/${CONN_2}/authorize`, {}],
         ['post', `${API}/connections/${CONN_2}/refresh`, {}],
         ['post', `${API}/connections/${CONN_2}/pause`, {}],
+        ['post', `${API}/connections/${CONN_2}/remove`, {}],
         ['post', `${API}/connections/${CONN_2}/resume`, {}],
         ['delete', `${API}/connections/${CONN_2}`, undefined],
         ['post', `${API}/connections/${CONN_2}/sync/orders`, {}],

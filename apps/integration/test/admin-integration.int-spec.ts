@@ -19,6 +19,7 @@ import { uniqueSchema, useDatabase } from '../../../libs/events/test/it-env';
 import { runAsAdminRead } from '../src/common/admin-read-context';
 import { M6_INTEGRATION_ENTITIES } from '../src/infrastructure/persistence/integration.entities';
 import { CreateM6IntegrationCore1791900000200 } from '../src/migrations/1791900000200-create-m6-integration-core';
+import { AddConnectionRemovedAt1793500000000 } from '../src/migrations/1793500000000-add-connection-removed-at';
 import { AllowSyncJobSchedulerSelect1792500000000 } from '../src/migrations/1792500000000-allow-sync-job-scheduler-select';
 import { CreateTenantStatus1793100000420 } from '../src/migrations/1793100000420-create-tenant-status';
 import { AddAdminReadAndProjections1793300000000 } from '../src/migrations/1793300000000-add-admin-read-and-projections';
@@ -153,6 +154,7 @@ describe('integration admin read path and disconnect (Postgres, restricted role)
           ...PRODUCER_MIGRATIONS,
           ...CONSUMER_MIGRATIONS,
           CreateM6IntegrationCore1791900000200,
+          AddConnectionRemovedAt1793500000000,
           AllowSyncJobSchedulerSelect1792500000000,
           CreateTenantStatus1793100000420,
           AddAdminReadAndProjections1793300000000,

@@ -35,6 +35,7 @@ import { ProviderRateLimiterService } from '../src/infrastructure/rate-limiting/
 import { CreateM6IntegrationCore1791900000200 } from '../src/migrations/1791900000200-create-m6-integration-core';
 import { AllowSyncJobSchedulerSelect1792500000000 } from '../src/migrations/1792500000000-allow-sync-job-scheduler-select';
 import { CreateTenantStatus1793100000420 } from '../src/migrations/1793100000420-create-tenant-status';
+import { AddConnectionRemovedAt1793500000000 } from '../src/migrations/1793500000000-add-connection-removed-at';
 import { ConflictsService } from '../src/modules/conflicts/conflicts.service';
 import { ConnectionsService } from '../src/modules/connections/connections.service';
 import { InventorySyncService } from '../src/modules/inventory-sync/inventory-sync.service';
@@ -110,6 +111,7 @@ describe('Integration M6 Core (Real PostgreSQL Integration, Concurrency & Fault-
           CreateM6IntegrationCore1791900000200,
           AllowSyncJobSchedulerSelect1792500000000,
           CreateTenantStatus1793100000420,
+          AddConnectionRemovedAt1793500000000,
         ],
       }),
     });
@@ -1453,5 +1455,58 @@ describe('Integration M6 Core (Real PostgreSQL Integration, Concurrency & Fault-
         });
       expect(proj.availableQty).toBe(55);
     });
+  });
+
+  it('removes a disconnected shop from the list, keeps its row, and brings it back on reconnect', async () => {
+    const conn = await runAsTenant(TENANT_A, () =>
+      connectionsService.createConnection(ACTOR_OWNER, {
+        provider: 'SHOPEE',
+        externalShopId: 'SHOP-REMOVE-1',
+        shopName: 'Shop to remove',
+        branchId: BRANCH_A,
+        warehouseId: WAREHOUSE_A,
+        accessToken: 'at_remove',
+        refreshToken: 'rt_remove',
+        webhookSecret: 'secret_remove_001',
+      }),
+    );
+    const listed = async () =>
+      (
+        await runAsTenant(TENANT_A, () => connectionsService.listConnections())
+      ).some((c) => c.id === conn.id);
+
+    // a live connection cannot be removed: it has to be disconnected first
+    await expect(
+      runAsTenant(TENANT_A, () =>
+        connectionsService.removeConnection(conn.id, ACTOR_OWNER),
+      ),
+    ).rejects.toMatchObject({ httpStatus: 409 });
+    expect(await listed()).toBe(true);
+
+    await runAsTenant(TENANT_A, () =>
+      connectionsService.disconnectConnection(conn.id, ACTOR_OWNER),
+    );
+    await runAsTenant(TENANT_A, () =>
+      connectionsService.removeConnection(conn.id, ACTOR_OWNER),
+    );
+    expect(await listed()).toBe(false);
+    // asking again is fine
+    await runAsTenant(TENANT_A, () =>
+      connectionsService.removeConnection(conn.id, ACTOR_OWNER),
+    );
+
+    // the row is still there, so the same shop reconnects onto it
+    const found = await runAsTenant(TENANT_A, () =>
+      connectionsService.findByShop('SHOPEE', 'SHOP-REMOVE-1'),
+    );
+    expect(found?.id).toBe(conn.id);
+    await runAsTenant(TENANT_A, () =>
+      connectionsService.replaceCredentials(ACTOR_OWNER, conn.id, {
+        accessToken: 'at_again',
+        webhookSecret: 'secret_again_001',
+        branchId: BRANCH_A,
+      }),
+    );
+    expect(await listed()).toBe(true);
   });
 });

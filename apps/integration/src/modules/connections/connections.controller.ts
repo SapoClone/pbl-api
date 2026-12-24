@@ -215,6 +215,25 @@ export class ConnectionsController {
     }
   }
 
+  @Post(':id/remove')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @RequirePermission('channels.delete')
+  @ApiOperation({
+    summary: 'Remove a disconnected shop from the store list (history is kept)',
+  })
+  async removeConnection(
+    @AllowedBranches() branches: string[] | null,
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentContext() ctx: AuthenticatedContext,
+  ) {
+    try {
+      await this.scope.assertConnection(branches, id);
+      await this.connectionsService.removeConnection(id, ctx.userId);
+    } catch (error) {
+      rethrowIntegrationHttpError(error);
+    }
+  }
+
   @Delete(':id')
   @RequirePermission('channels.delete')
   @ApiOperation({

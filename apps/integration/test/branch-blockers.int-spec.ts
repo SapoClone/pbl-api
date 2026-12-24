@@ -16,6 +16,7 @@ import { uniqueSchema, useDatabase } from '../../../libs/events/test/it-env';
 import { M6_INTEGRATION_ENTITIES } from '../src/infrastructure/persistence/integration.entities';
 import { BranchBlockersService } from '../src/internal/branch-blockers.service';
 import { CreateM6IntegrationCore1791900000200 } from '../src/migrations/1791900000200-create-m6-integration-core';
+import { AddConnectionRemovedAt1793500000000 } from '../src/migrations/1793500000000-add-connection-removed-at';
 import { AllowSyncJobSchedulerSelect1792500000000 } from '../src/migrations/1792500000000-allow-sync-job-scheduler-select';
 
 const TENANT = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -63,6 +64,7 @@ describe('integration branch blockers (Postgres)', () => {
           ...PRODUCER_MIGRATIONS,
           ...CONSUMER_MIGRATIONS,
           CreateM6IntegrationCore1791900000200,
+          AddConnectionRemovedAt1793500000000,
           AllowSyncJobSchedulerSelect1792500000000,
         ],
       }),
