@@ -71,6 +71,25 @@ describe('StaffScheduleController', () => {
     endTime: '16:00',
   };
 
+  it('tells any member whether they are scheduled now, without staff.view', async () => {
+    const token = as(['pos.create']);
+    const me = JSON.parse(
+      Buffer.from(token.split('.')[1], 'base64url').toString(),
+    ).sub as string;
+    service.onDuty.mockResolvedValueOnce({
+      at: '2026-11-05T01:00:00.000Z',
+      data: [
+        { id: 'mine', accountId: me },
+        { id: 'other', accountId: ID },
+      ],
+    } as never);
+    const res = await request(app.getHttpServer())
+      .get(`${base}/on-duty/me?branchId=${ID}`)
+      .set('Authorization', token)
+      .expect(200);
+    expect(res.body.data.map((s: { id: string }) => s.id)).toEqual(['mine']);
+  });
+
   it('refuses no token (401) and a token without a store (403)', async () => {
     await request(app.getHttpServer()).get(base).expect(401);
     await request(app.getHttpServer())
