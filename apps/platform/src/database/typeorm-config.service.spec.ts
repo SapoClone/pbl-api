@@ -1,5 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
+import { POOL_OPTIONS } from '@pbl/events';
 import { TypeOrmConfigService } from './typeorm-config.service';
 
 describe('TypeOrmConfigService', () => {
@@ -39,5 +40,11 @@ describe('TypeOrmConfigService', () => {
   it('includes the configured schema in the TypeORM options', () => {
     const options = service.createTypeOrmOptions() as { schema?: string };
     expect(options.schema).toBe('platform');
+  });
+
+  it('keeps idle connections open like the other services', () => {
+    expect(service.createTypeOrmOptions()).toMatchObject({
+      extra: POOL_OPTIONS,
+    });
   });
 });
