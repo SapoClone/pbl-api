@@ -301,6 +301,7 @@ export class SyncJobsService {
               reservedQty: Number(payload.reservedQty ?? 0),
               stockVersion: Number(payload.stockVersion ?? 1),
               connectionId: job.connectionId ?? undefined,
+              requestedByStore: true,
             });
           resultSummary = { ...pubRes };
         } else {

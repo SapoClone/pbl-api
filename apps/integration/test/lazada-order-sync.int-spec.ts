@@ -31,6 +31,7 @@ import { CreateM6IntegrationCore1791900000200 } from '../src/migrations/17919000
 import { AllowSyncJobSchedulerSelect1792500000000 } from '../src/migrations/1792500000000-allow-sync-job-scheduler-select';
 import { CreateTenantStatus1793100000420 } from '../src/migrations/1793100000420-create-tenant-status';
 import { AddConnectionRemovedAt1793500000000 } from '../src/migrations/1793500000000-add-connection-removed-at';
+import { AddAutoSyncInventory1793800000000 } from '../src/migrations/1793800000000-add-auto-sync-inventory';
 import { BranchScopeService } from '../src/modules/branch-scope/branch-scope.service';
 import { ConflictsService } from '../src/modules/conflicts/conflicts.service';
 import { ConnectionsService } from '../src/modules/connections/connections.service';
@@ -102,6 +103,7 @@ describe('Lazada Sandbox Order Synchronization Vertical Slice (Real PostgreSQL +
   let lazadaBaseUrl: string;
   const sandboxOrdersById = new Map<string, Record<string, any>>();
   const sandboxItemsByOrderId = new Map<string, Array<Record<string, any>>>();
+  const refusedStockItemIds = new Set<string>();
   let lazadaSignedCalls: Array<{
     apiPath: string;
     query: Record<string, string>;
@@ -265,6 +267,25 @@ describe('Lazada Sandbox Order Synchronization Vertical Slice (Real PostgreSQL +
         return;
       }
 
+      if (apiPath === '/product/stock/sellable/update') {
+        const itemId = /<ItemId>(.*?)<\/ItemId>/.exec(query.payload)?.[1];
+        const refused = refusedStockItemIds.has(itemId ?? '');
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify(
+            refused
+              ? {
+                  code: '501',
+                  type: 'ISP',
+                  message: 'E501: Update product failed',
+                  detail: [{ message: 'SKU_NOT_EXIST' }],
+                }
+              : { code: '0', data: {}, request_id: 'lzd-stock-ok' },
+          ),
+        );
+        return;
+      }
+
       if (apiPath === '/order/items/get') {
         const orderId = String(query.order_id ?? '');
         const items = sandboxItemsByOrderId.get(orderId) ?? [];
@@ -400,6 +421,7 @@ describe('Lazada Sandbox Order Synchronization Vertical Slice (Real PostgreSQL +
           ...CONSUMER_MIGRATIONS,
           CreateM6IntegrationCore1791900000200,
           AddConnectionRemovedAt1793500000000,
+          AddAutoSyncInventory1793800000000,
           AllowSyncJobSchedulerSelect1792500000000,
           CreateTenantStatus1793100000420,
         ],
@@ -474,6 +496,7 @@ describe('Lazada Sandbox Order Synchronization Vertical Slice (Real PostgreSQL +
     sandboxOrdersById.clear();
     sandboxItemsByOrderId.clear();
     lazadaSignedCalls = [];
+    refusedStockItemIds.clear();
     salesOrdersByKey.clear();
     salesHttpCalls = [];
     simulatedWarehouseReservedByVariant.clear();
@@ -1242,5 +1265,188 @@ describe('Lazada Sandbox Order Synchronization Vertical Slice (Real PostgreSQL +
         delete process.env.LAZADA_OAUTH_STATE_SECRET;
       else process.env.LAZADA_OAUTH_STATE_SECRET = savedStateSecret;
     }
+  });
+
+  describe('stock push to Lazada', () => {
+    const OTHER_WAREHOUSE = '3b3b3b3b-3b3b-4b3b-8b3b-3b3b3b3b3b3b';
+
+    const pushed = () =>
+      lazadaSignedCalls
+        .filter((c) => c.apiPath === '/product/stock/sellable/update')
+        .map((c) => [
+          /<ItemId>(.*?)</.exec(c.query.payload)?.[1],
+          Number(/<SellableQuantity>(.*?)</.exec(c.query.payload)?.[1]),
+        ]);
+
+    /** A Lazada shop on WAREHOUSE_A that keeps 2 pieces back, with one mapped SKU per item id */
+    async function connectShop(...itemIds: string[]) {
+      const conn = await runAsTenant(TENANT_A, () =>
+        connectionsService.createConnection(ACTOR_OWNER, {
+          provider: 'LAZADA',
+          externalShopId: `VN-STOCK-${randomUUID()}`,
+          shopName: 'Lazada stock shop',
+          branchId: BRANCH_A,
+          warehouseId: WAREHOUSE_A,
+          safetyStockBuffer: 2,
+          partnerId: LAZADA_APP_KEY,
+          accessToken: LAZADA_ACCESS_TOKEN,
+          refreshToken: LAZADA_REFRESH_TOKEN,
+          webhookSecret: LAZADA_APP_SECRET,
+        }),
+      );
+      const variantIds: string[] = [];
+      for (const itemId of itemIds) {
+        const variantId = randomUUID();
+        variantIds.push(variantId);
+        await seedVariantAndStock({
+          tenantId: TENANT_A,
+          variantId,
+          skuCode: `STOCK-${itemId}`,
+          productName: itemId,
+          onHandQty: 10,
+        });
+        await runAsTenant(TENANT_A, () =>
+          skuMappingService.createMapping(ACTOR_OWNER, {
+            connectionId: conn.id,
+            externalItemId: itemId,
+            externalSkuId: `${itemId}-SKU`,
+            externalSkuCode: `STOCK-${itemId}`,
+            internalVariantId: variantId,
+          }),
+        );
+      }
+      return { conn, variantIds };
+    }
+
+    const stockChange = (
+      internalVariantId: string,
+      onHandQty: number,
+      stockVersion: number,
+      warehouseId = WAREHOUSE_A,
+    ) =>
+      inventorySyncService.recordStockChangeAndPublish({
+        tenantId: TENANT_A,
+        internalVariantId,
+        warehouseId,
+        onHandQty,
+        reservedQty: 1,
+        stockVersion,
+      });
+
+    const setAutoSync = (connectionId: string, autoSyncInventory: boolean) =>
+      runAsTenant(TENANT_A, () =>
+        connectionsService.updateConnection(connectionId, ACTOR_OWNER, {
+          autoSyncInventory,
+        }),
+      );
+
+    const pushAll = async (connectionId: string) => {
+      const { job } = await syncJobsService.enqueueSyncJob({
+        tenantId: TENANT_A,
+        connectionId,
+        jobType: 'INVENTORY_PUBLICATION',
+        idempotencyKey: `push-${randomUUID()}`,
+        payload: {},
+      });
+      return syncJobsService.executeJobById(TENANT_A, job.id, 'worker-stock');
+    };
+
+    it('sends a stock change of the warehouse of the shop, and of no other warehouse', async () => {
+      const { variantIds } = await connectShop('ITEM-WH');
+
+      await stockChange(variantIds[0], 9, 2);
+      expect(pushed()).toEqual([['ITEM-WH', 6]]);
+
+      await stockChange(variantIds[0], 50, 3, OTHER_WAREHOUSE);
+      expect(pushed()).toEqual([['ITEM-WH', 6]]);
+    });
+
+    it('does not follow stock changes while the switch is off, but still pushes on request', async () => {
+      const { conn, variantIds } = await connectShop('ITEM-SWITCH');
+      expect(conn.autoSyncInventory).toBe(true);
+
+      const saved = await setAutoSync(conn.id, false);
+      expect(saved).toMatchObject({
+        autoSyncInventory: false,
+        safetyStockBuffer: 2,
+        shopName: 'Lazada stock shop',
+      });
+      await stockChange(variantIds[0], 9, 2);
+      expect(pushed()).toEqual([]);
+
+      const job = await pushAll(conn.id);
+      expect(job.status).toBe('COMPLETED');
+      expect(pushed()).toEqual([['ITEM-SWITCH', 6]]);
+    });
+
+    it('pushes the stock of the warehouse of the shop on request, also when another warehouse has the SKU', async () => {
+      const { conn, variantIds } = await connectShop('ITEM-TWO-WH');
+      await stockChange(variantIds[0], 50, 90, OTHER_WAREHOUSE);
+
+      await pushAll(conn.id);
+
+      expect(pushed()).toEqual([['ITEM-TWO-WH', 8]]);
+    });
+
+    it('follows the new warehouse right after the shop is moved to it', async () => {
+      const { conn, variantIds } = await connectShop('ITEM-MOVED');
+      await stockChange(variantIds[0], 9, 40);
+      await runAsTenant(TENANT_A, () =>
+        connectionsService.updateConnection(conn.id, ACTOR_OWNER, {
+          warehouseId: OTHER_WAREHOUSE,
+        }),
+      );
+
+      await stockChange(variantIds[0], 21, 1, OTHER_WAREHOUSE);
+
+      expect(pushed()).toEqual([
+        ['ITEM-MOVED', 6],
+        ['ITEM-MOVED', 18],
+      ]);
+    });
+
+    it('sends the other SKUs and does not report success when Lazada refuses one', async () => {
+      const { conn } = await connectShop('ITEM-REFUSED', 'ITEM-FINE');
+      refusedStockItemIds.add('ITEM-REFUSED');
+
+      const job = await pushAll(conn.id);
+
+      expect(pushed()).toHaveLength(2);
+      expect(job.status).not.toBe('COMPLETED');
+      expect(job.lastErrorMessage).toContain('SKU_NOT_EXIST');
+    });
+
+    it('turns the switch off for Lazada shops that exist when the column is added', async () => {
+      const { conn } = await connectShop();
+      const other = await runAsTenant(TENANT_A, () =>
+        connectionsService.createConnection(ACTOR_OWNER, {
+          provider: 'SHOPEE',
+          externalShopId: `SHOPEE-${randomUUID()}`,
+          shopName: 'Not Lazada',
+          branchId: BRANCH_A,
+          warehouseId: WAREHOUSE_A,
+          accessToken: 'at',
+          webhookSecret: 'secret',
+        }),
+      );
+      const migration = new AddAutoSyncInventory1793800000000();
+      const runner = dataSource.createQueryRunner();
+      try {
+        await runner.startTransaction();
+        await migration.down(runner);
+        await migration.up(runner);
+        await runner.commitTransaction();
+      } finally {
+        await runner.release();
+      }
+
+      const list = await runAsTenant(TENANT_A, () =>
+        connectionsService.listConnections(),
+      );
+      const auto = (id: string) =>
+        list.find((c) => c.id === id)?.autoSyncInventory;
+      expect(auto(conn.id)).toBe(false);
+      expect(auto(other.id)).toBe(true);
+    });
   });
 });

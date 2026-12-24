@@ -709,7 +709,7 @@ export class LazadaProviderAdapter implements MarketplaceProviderAdapter {
   async publishInventoryStock(
     command: InventoryPublicationCommand,
   ): Promise<InventoryPublicationResult> {
-    const apiPath = '/product/price_quantity/update';
+    const apiPath = '/product/stock/sellable/update';
     const timestamp = Date.now();
     const requestSignature = computeLazadaApiSignature({
       appSecret: command.partnerSecret,
@@ -727,27 +727,50 @@ export class LazadaProviderAdapter implements MarketplaceProviderAdapter {
         tenantId: command.tenantId,
         connectionId: command.connectionId,
         provider: 'LAZADA',
-        operation: 'price_quantity_update',
+        operation: 'sellable_stock_update',
         endpoint: apiPath,
         capacityPerSec: 15,
       },
       async () => {
-        this.rateLimiter.recordSimulatedRemoteStock(
-          command.connectionId,
-          command.externalItemId,
-          command.externalSkuId,
-          command.quantity,
-          command.stockVersion,
-        );
+        let requestId: string | null = null;
+        const live = this.lazadaHttpClient.isHttpEnabled();
+        if (live) {
+          ({ requestId } = await this.lazadaHttpClient.updateSellableQuantity({
+            appKey: this.lazadaHttpClient.resolveAppKey(command.partnerId),
+            appSecret: this.lazadaHttpClient.resolveAppSecret(
+              command.partnerSecret,
+            ),
+            accessToken: command.accessToken,
+            itemId: command.externalItemId,
+            skuId: command.externalSkuId,
+            sellerSku: command.externalSkuCode ?? null,
+            quantity: command.quantity,
+          }));
+        } else if (this.isSimulatorAllowed()) {
+          this.rateLimiter.recordSimulatedRemoteStock(
+            command.connectionId,
+            command.externalItemId,
+            command.externalSkuId,
+            command.quantity,
+            command.stockVersion,
+          );
+        } else {
+          throw new IntegrationDomainError(
+            IntegrationDomainErrorCode.PROVIDER_UNAVAILABLE,
+            'Lazada live stock update is not enabled (set LAZADA_LIVE_ENABLED=true)',
+            503,
+          );
+        }
         return {
           provider: 'LAZADA',
           externalItemId: command.externalItemId,
           externalSkuId: command.externalSkuId,
           confirmedQuantity: command.quantity,
-          providerRequestId: `lzd-stk-${randomUUID().slice(0, 12)}`,
+          providerRequestId:
+            requestId ?? `lzd-stk-${randomUUID().slice(0, 12)}`,
           signedEndpoint: `${apiPath}?timestamp=${timestamp}`,
           requestSignature,
-          liveExecuted: this.getCapabilities().liveCredentialsConfigured,
+          liveExecuted: live,
         };
       },
     );

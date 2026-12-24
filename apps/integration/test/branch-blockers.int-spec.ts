@@ -18,6 +18,7 @@ import { BranchBlockersService } from '../src/internal/branch-blockers.service';
 import { CreateM6IntegrationCore1791900000200 } from '../src/migrations/1791900000200-create-m6-integration-core';
 import { AllowSyncJobSchedulerSelect1792500000000 } from '../src/migrations/1792500000000-allow-sync-job-scheduler-select';
 import { AddConnectionRemovedAt1793500000000 } from '../src/migrations/1793500000000-add-connection-removed-at';
+import { AddAutoSyncInventory1793800000000 } from '../src/migrations/1793800000000-add-auto-sync-inventory';
 
 const TENANT = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const OTHER_TENANT = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -65,6 +66,7 @@ describe('integration branch blockers (Postgres)', () => {
           ...CONSUMER_MIGRATIONS,
           CreateM6IntegrationCore1791900000200,
           AddConnectionRemovedAt1793500000000,
+          AddAutoSyncInventory1793800000000,
           AllowSyncJobSchedulerSelect1792500000000,
         ],
       }),

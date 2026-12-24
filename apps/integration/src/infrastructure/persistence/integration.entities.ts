@@ -176,6 +176,10 @@ export class ChannelConnectionEntity {
   @Column({ name: 'stock_allocation_percent', type: 'int', default: 100 })
   stockAllocationPercent!: number;
 
+  /** Off: stock changes are not sent to the shop by themselves, only when the store asks for it */
+  @Column({ name: 'auto_sync_inventory', type: 'boolean', default: true })
+  autoSyncInventory!: boolean;
+
   @Column({
     name: 'oauth_state_nonce',
     type: 'varchar',

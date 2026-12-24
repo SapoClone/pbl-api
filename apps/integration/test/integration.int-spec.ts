@@ -36,6 +36,7 @@ import { CreateM6IntegrationCore1791900000200 } from '../src/migrations/17919000
 import { AllowSyncJobSchedulerSelect1792500000000 } from '../src/migrations/1792500000000-allow-sync-job-scheduler-select';
 import { CreateTenantStatus1793100000420 } from '../src/migrations/1793100000420-create-tenant-status';
 import { AddConnectionRemovedAt1793500000000 } from '../src/migrations/1793500000000-add-connection-removed-at';
+import { AddAutoSyncInventory1793800000000 } from '../src/migrations/1793800000000-add-auto-sync-inventory';
 import { ConflictsService } from '../src/modules/conflicts/conflicts.service';
 import { ConnectionsService } from '../src/modules/connections/connections.service';
 import { InventorySyncService } from '../src/modules/inventory-sync/inventory-sync.service';
@@ -112,6 +113,7 @@ describe('Integration M6 Core (Real PostgreSQL Integration, Concurrency & Fault-
           AllowSyncJobSchedulerSelect1792500000000,
           CreateTenantStatus1793100000420,
           AddConnectionRemovedAt1793500000000,
+          AddAutoSyncInventory1793800000000,
         ],
       }),
     });

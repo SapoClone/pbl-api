@@ -267,8 +267,15 @@ export class ReconciliationService {
           await em.query(`SELECT set_config('app.tenant_id', $1, true)`, [
             tenantId,
           ]);
+          const conn = await em
+            .getRepository(ChannelConnectionEntity)
+            .findOne({ where: { id: pub.connectionId, tenantId } });
           return em.getRepository(IntegrationStockProjectionEntity).findOne({
-            where: { tenantId, skuId: pub.internalVariantId },
+            where: {
+              tenantId,
+              skuId: pub.internalVariantId,
+              warehouseId: conn?.warehouseId ?? undefined,
+            },
           });
         });
 

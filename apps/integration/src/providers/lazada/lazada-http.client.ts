@@ -66,12 +66,23 @@ export interface LazadaGetProductsParams {
   timestampMs?: number;
 }
 
+export interface LazadaUpdateSellableQuantityParams {
+  appKey: string;
+  appSecret: string;
+  accessToken: string;
+  itemId: string;
+  skuId: string;
+  sellerSku: string | null;
+  quantity: number;
+}
+
 export interface LazadaEnvelopeResponse<T = any> {
   code?: string | number;
   type?: string;
   message?: string;
   request_id?: string;
   data?: T;
+  detail?: unknown;
 }
 
 export interface LazadaAuthTokenResponse {
@@ -90,6 +101,13 @@ function toIsoString(val: Date | string | undefined): string | undefined {
   if (!val) return undefined;
   if (val instanceof Date) return val.toISOString();
   return val;
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }
 
 export function redactLazadaQueryUrl(rawUrl: string): string {
@@ -480,7 +498,8 @@ export class LazadaHttpClient {
       combined.includes('frequencylimit') ||
       combined.includes('frequency exceeds') ||
       combined.includes('throttled') ||
-      code === '429'
+      code === '429' ||
+      code === '901'
     ) {
       throw new IntegrationDomainError(
         IntegrationDomainErrorCode.PROVIDER_RATE_LIMITED,
@@ -493,6 +512,20 @@ export class LazadaHttpClient {
           requestId,
           retryAfterSeconds: 2,
         },
+      );
+    }
+
+    // 501: the SKU was refused, `detail` says why. 4170: a campaign does not let the stock go down.
+    // Sending it again gives the same answer, and it says nothing about the health of the API.
+    if (code === '501' || code === '4170') {
+      const detail = envelope.detail
+        ? ` ${JSON.stringify(envelope.detail)}`
+        : '';
+      throw new IntegrationDomainError(
+        IntegrationDomainErrorCode.INVENTORY_PUBLICATION_CONFLICT,
+        `Lazada refused the stock update: ${message}${detail} (code=${code})`,
+        409,
+        { apiPath, lazadaCode: code, lazadaType: type, requestId },
       );
     }
 
@@ -807,6 +840,35 @@ export class LazadaHttpClient {
       totalProducts,
       requestId: envelope.request_id ?? null,
     };
+  }
+
+  /**
+   * Calls Lazada `UpdateSellableQuantity` (`GET /product/stock/sellable/update`) for one SKU. It sets the sellable
+   * quantity and nothing else: price, name and pictures stay as they are on Lazada.
+   */
+  async updateSellableQuantity(
+    params: LazadaUpdateSellableQuantityParams,
+  ): Promise<{ requestId: string | null }> {
+    const sellerSku = params.sellerSku
+      ? `<SellerSku>${escapeXml(params.sellerSku)}</SellerSku>`
+      : '';
+    const envelope = await this.executeSignedGet({
+      apiPath: '/product/stock/sellable/update',
+      appKey: params.appKey,
+      appSecret: params.appSecret,
+      accessToken: params.accessToken,
+      maxRetries: 2,
+      businessParams: {
+        payload:
+          '<Request><Product><Skus><Sku>' +
+          `<ItemId>${escapeXml(params.itemId)}</ItemId>` +
+          `<SkuId>${escapeXml(params.skuId)}</SkuId>` +
+          sellerSku +
+          `<SellableQuantity>${params.quantity}</SellableQuantity>` +
+          '</Sku></Skus></Product></Request>',
+      },
+    });
+    return { requestId: envelope.request_id ?? null };
   }
 
   /**

@@ -24,6 +24,7 @@ import {
 import { nextIntegrationCode } from '../../infrastructure/persistence/integration-code.generator';
 import {
   ChannelConnectionEntity,
+  ChannelInventoryPublicationEntity,
   ConnectionCredentialEntity,
   IntegrationAuditLogEntity,
 } from '../../infrastructure/persistence/integration.entities';
@@ -35,6 +36,7 @@ import {
   CreateChannelConnectionDto,
   LazadaOAuthCallbackQueryDto,
   RefreshConnectionTokenDto,
+  UpdateChannelConnectionDto,
 } from './connections.dto';
 
 export interface SanitizedChannelConnectionView {
@@ -50,6 +52,7 @@ export interface SanitizedChannelConnectionView {
   status: ConnectionStatus;
   safetyStockBuffer: number;
   stockAllocationPercent: number;
+  autoSyncInventory: boolean;
   lastSyncAt: string | null;
   lastOrderSyncAt: string | null;
   lastInventorySyncAt: string | null;
@@ -147,6 +150,7 @@ export class ConnectionsService {
           status: initialStatus,
           safetyStockBuffer: dto.safetyStockBuffer ?? 0,
           stockAllocationPercent: dto.stockAllocationPercent ?? 100,
+          autoSyncInventory: true,
           oauthStateNonce: null,
           oauthRedirectUri: null,
           oauthInitiatedBy: null,
@@ -1110,6 +1114,63 @@ export class ConnectionsService {
     });
   }
 
+  /** Changes how the shop is named and how its stock is calculated and sent; fields left out keep their value */
+  async updateConnection(
+    connectionId: string,
+    actorId: string,
+    dto: UpdateChannelConnectionDto,
+  ): Promise<SanitizedChannelConnectionView> {
+    const tenantId = TenantContext.require();
+    return this.dataSource.transaction(async (em) => {
+      await em.query(`SELECT set_config('app.tenant_id', $1, true)`, [
+        tenantId,
+      ]);
+      const conn = await em.getRepository(ChannelConnectionEntity).findOne({
+        where: { id: connectionId, tenantId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!conn) {
+        throw new IntegrationDomainError(
+          IntegrationDomainErrorCode.CHANNEL_CONNECTION_NOT_FOUND,
+          `Channel connection ${connectionId} not found`,
+          404,
+        );
+      }
+      conn.shopName = dto.shopName?.trim() || conn.shopName;
+      if (dto.warehouseId && dto.warehouseId !== conn.warehouseId) {
+        conn.warehouseId = dto.warehouseId;
+        // stock versions are counted per warehouse: those of the old one would make the new stock look out of date
+        await em.update(
+          ChannelInventoryPublicationEntity,
+          { tenantId, connectionId: conn.id },
+          { stockVersion: '0', lastPublishedStockVersion: '0' },
+        );
+      }
+      conn.safetyStockBuffer = dto.safetyStockBuffer ?? conn.safetyStockBuffer;
+      conn.stockAllocationPercent =
+        dto.stockAllocationPercent ?? conn.stockAllocationPercent;
+      conn.autoSyncInventory = dto.autoSyncInventory ?? conn.autoSyncInventory;
+      conn.version += 1;
+      await em.save(ChannelConnectionEntity, conn);
+      await em.save(
+        IntegrationAuditLogEntity,
+        em.create(IntegrationAuditLogEntity, {
+          tenantId,
+          connectionId: conn.id,
+          actorId,
+          action: 'CONNECTION_UPDATED',
+          targetType: 'CHANNEL_CONNECTION',
+          targetId: conn.id,
+          metadata: { ...dto },
+        }),
+      );
+      const cred = await em
+        .getRepository(ConnectionCredentialEntity)
+        .findOne({ where: { tenantId, connectionId: conn.id } });
+      return this.toSanitizedView(conn, cred ?? undefined);
+    });
+  }
+
   async pauseConnection(
     connectionId: string,
     actorId: string,
@@ -1573,6 +1634,7 @@ export class ConnectionsService {
       status: conn.status,
       safetyStockBuffer: conn.safetyStockBuffer,
       stockAllocationPercent: conn.stockAllocationPercent,
+      autoSyncInventory: conn.autoSyncInventory,
       lastSyncAt: conn.lastSyncAt ? conn.lastSyncAt.toISOString() : null,
       lastOrderSyncAt: conn.lastOrderSyncAt
         ? conn.lastOrderSyncAt.toISOString()
