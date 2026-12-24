@@ -11,6 +11,12 @@ export interface PblDatabaseOptions {
 
 const env = (name: string) => process.env[name] || undefined;
 
+/**
+ * `pg` closes a connection after 10 s without a query; the next request then pays the TCP, TLS and
+ * password round trips again (about 1 s when the database is in another region).
+ */
+export const POOL_OPTIONS = { idleTimeoutMillis: 300_000, keepAlive: true };
+
 /** The connection options of a service, from the `DATABASE_*` variables */
 export function databaseOptions(
   options: PblDatabaseOptions,
@@ -30,6 +36,7 @@ export function databaseOptions(
     migrationsRun: true,
     synchronize: false,
     poolSize: Number(env('DATABASE_MAX_CONNECTIONS')) || 10,
+    extra: POOL_OPTIONS,
     ssl: ssl
       ? {
           rejectUnauthorized:

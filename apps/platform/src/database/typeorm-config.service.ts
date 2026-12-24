@@ -5,6 +5,7 @@ import { TypeOrmModuleOptions, TypeOrmOptionsFactory } from '@nestjs/typeorm';
 import {
   CONSUMER_ENTITIES,
   CONSUMER_MIGRATIONS,
+  POOL_OPTIONS,
   PRODUCER_ENTITIES,
   PRODUCER_MIGRATIONS,
 } from '@pbl/events';
@@ -48,6 +49,7 @@ export class TypeOrmConfigService implements TypeOrmOptionsFactory {
       poolSize: this.configService.get('database.maxConnections', {
         infer: true,
       }),
+      extra: POOL_OPTIONS,
       ssl: this.configService.get('database.sslEnabled', { infer: true })
         ? {
             rejectUnauthorized: this.configService.get(
