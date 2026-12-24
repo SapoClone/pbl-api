@@ -832,6 +832,28 @@ describe('stock integrity (Postgres)', () => {
     });
   });
 
+  it('takes returned goods back at the average cost, not at zero', async () => {
+    const wh = await addWarehouse('WRET', BRANCH_1);
+    await stockIn(wh, SKU_A, '3.000');
+    const receipt = await as(() =>
+      receiving.createReceipt({
+        warehouseId: wh,
+        sourceType: 'RETURN',
+        autoPost: true,
+        // sales does not know the cost and sends 0
+        items: [{ skuId: SKU_A, qty: '1.000', unitCost: 0 }],
+      }),
+    );
+    expect(receipt.items[0].unitCost).toBe(100000);
+    const [row] = await dataSource.query(
+      `SELECT on_hand_qty::text AS "onHand", avg_unit_cost::int AS "cost"
+       FROM ${t('stock_balance')}
+       WHERE tenant_id = $1 AND warehouse_id = $2 AND sku_id = $3`,
+      [TENANT, wh, SKU_A],
+    );
+    expect(row).toEqual({ onHand: '4.000', cost: 100000 });
+  });
+
   describe('stock take (D21)', () => {
     it('does not go stale because of a hold, but does when on hand moves', async () => {
       const wh = await addWarehouse('WT', BRANCH_1);
