@@ -7,7 +7,12 @@ import {
   CATALOG_VARIANT_UPDATED,
   CatalogProductEventPayload,
   CatalogVariantEventPayload,
+  INVENTORY_RESERVATION_CONFIRMED,
+  INVENTORY_RESERVATION_EXPIRED,
+  INVENTORY_RESERVATION_RELEASED,
   INVENTORY_STOCK_CHANGED,
+  ReservationConfirmedPayload,
+  ReservationLifecycleEventPayload,
   StockChangedPayload,
 } from '@pbl/contracts';
 import { OnEvent } from '@pbl/events';
@@ -74,6 +79,59 @@ export class IntegrationEventsConsumer {
     event: EventEnvelope<StockChangedPayload>,
     em: EntityManager,
   ): Promise<void> {
+    await this.followStock(event, event.payload, em);
+  }
+
+  /** An order that holds stock leaves less to sell on the channels, long before it is shipped */
+  @OnEvent(INVENTORY_RESERVATION_CONFIRMED.type)
+  async onReservationConfirmed(
+    event: EventEnvelope<ReservationConfirmedPayload>,
+    em: EntityManager,
+  ): Promise<void> {
+    await this.followReservation(event, em);
+  }
+
+  @OnEvent(INVENTORY_RESERVATION_RELEASED.type)
+  async onReservationReleased(
+    event: EventEnvelope<ReservationLifecycleEventPayload>,
+    em: EntityManager,
+  ): Promise<void> {
+    await this.followReservation(event, em);
+  }
+
+  @OnEvent(INVENTORY_RESERVATION_EXPIRED.type)
+  async onReservationExpired(
+    event: EventEnvelope<ReservationLifecycleEventPayload>,
+    em: EntityManager,
+  ): Promise<void> {
+    await this.followReservation(event, em);
+  }
+
+  private async followReservation(
+    event: EventEnvelope<
+      ReservationConfirmedPayload | ReservationLifecycleEventPayload
+    >,
+    em: EntityManager,
+  ): Promise<void> {
+    for (const line of event.payload.lines) {
+      const { onHandAfter, reservedAfter } = line;
+      if (onHandAfter === undefined || reservedAfter === undefined) continue;
+      await this.followStock(
+        event,
+        { ...line, onHandAfter, reservedAfter },
+        em,
+      );
+    }
+  }
+
+  private async followStock(
+    event: EventEnvelope,
+    stock: Pick<
+      StockChangedPayload,
+      'warehouseId' | 'skuId' | 'onHandAfter' | 'reservedAfter'
+    >,
+    em: EntityManager,
+  ): Promise<void> {
     await em.query(`SELECT set_config('app.tenant_id', $1, true)`, [
       event.tenantId,
     ]);
@@ -81,30 +139,34 @@ export class IntegrationEventsConsumer {
       .getRepository(IntegrationCatalogVariantEntity)
       .findOne({
         where: [
-          { tenantId: event.tenantId, variantId: event.payload.skuId },
-          { tenantId: event.tenantId, skuCode: event.payload.skuId },
+          { tenantId: event.tenantId, variantId: stock.skuId },
+          { tenantId: event.tenantId, skuCode: stock.skuId },
         ],
       });
-    const resolvedVariantId = catalogVariant?.variantId ?? event.payload.skuId;
+    const resolvedVariantId = catalogVariant?.variantId ?? stock.skuId;
 
     const existing = await em
       .getRepository(IntegrationStockProjectionEntity)
       .findOne({
         where: {
           tenantId: event.tenantId,
-          warehouseId: event.payload.warehouseId,
+          warehouseId: stock.warehouseId,
           skuId: resolvedVariantId,
         },
       });
+    const occurredAt = new Date(event.occurredAt);
+    // the queue does not keep the order: an older balance must not replace a newer one
+    if (existing && occurredAt < existing.sourceOccurredAt) return;
     const nextVersion = existing ? Number(existing.stockVersion) + 1 : 1;
 
     await this.inventorySyncService.recordStockChangeAndPublish({
       tenantId: event.tenantId,
       internalVariantId: resolvedVariantId,
-      warehouseId: event.payload.warehouseId,
-      onHandQty: Number(event.payload.onHandAfter),
-      reservedQty: Number(event.payload.reservedAfter),
+      warehouseId: stock.warehouseId,
+      onHandQty: Number(stock.onHandAfter),
+      reservedQty: Number(stock.reservedAfter),
       stockVersion: nextVersion,
+      occurredAt,
     });
   }
 

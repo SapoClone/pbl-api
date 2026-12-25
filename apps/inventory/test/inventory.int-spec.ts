@@ -824,6 +824,52 @@ describe('inventory (Postgres)', () => {
       });
     });
 
+    it('tells the balances after a hold, a release and an expiry, so that channels can follow the available stock', async () => {
+      const hold = () =>
+        as(TENANT_A, () =>
+          reservations.reserveWarehouseStock(randomUUID(), {
+            callerService: 'sales',
+            branchId: BRANCH,
+            sourceRefType: 'ORDER',
+            sourceRefId: randomUUID(),
+            ttlSeconds: 900,
+            lines: [{ warehouseId, skuId: SKU_ID_1, qty: '2.000' }],
+          }),
+        );
+      const linesOf = async (type: string, reservationId: string) =>
+        (
+          await dataSource.query(
+            `SELECT payload FROM ${table('outbox_event')} WHERE "type" = $1`,
+            [type],
+          )
+        )
+          .map((e: { payload: any }) => e.payload.payload)
+          .find((p: any) => p.reservationId === reservationId)?.lines;
+
+      const released = (await hold()).reservation.reservationId;
+      expect(
+        await linesOf('inventory.reservation.confirmed', released),
+      ).toMatchObject([{ onHandAfter: '5.000', reservedAfter: '2.000' }]);
+      await as(TENANT_A, () =>
+        reservations.releaseWarehouseReservation(released),
+      );
+      expect(
+        await linesOf('inventory.reservation.released', released),
+      ).toMatchObject([{ onHandAfter: '5.000', reservedAfter: '0.000' }]);
+
+      const expired = (await hold()).reservation.reservationId;
+      await dataSource.query(
+        `UPDATE ${table('warehouse_reservation')} SET expires_at = now() - interval '1 minute' WHERE id = $1`,
+        [expired],
+      );
+      await as(TENANT_A, () =>
+        reservations.expireWarehouseReservation(expired),
+      );
+      expect(
+        await linesOf('inventory.reservation.expired', expired),
+      ).toMatchObject([{ onHandAfter: '5.000', reservedAfter: '0.000' }]);
+    });
+
     it('commits a HELD reservation once, writes stock_balance_ledger and outbox events, and releases HELD reservations idempotently', async () => {
       const held = await as(TENANT_A, () =>
         reservations.reserveWarehouseStock(randomUUID(), {

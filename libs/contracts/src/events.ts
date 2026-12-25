@@ -505,6 +505,15 @@ export const INVENTORY_RESERVATION_CONFIRMED = {
   version: 1,
 } as const satisfies EventDefinition;
 
+export interface ReservationEventLine {
+  warehouseId: string;
+  skuId: string;
+  qty: string;
+  /** the balances of the SKU in the warehouse once the reservation changed */
+  onHandAfter?: string;
+  reservedAfter?: string;
+}
+
 export interface ReservationConfirmedPayload {
   reservationId: string;
   sourceRefType: 'ORDER' | 'TRANSFER' | 'RETURN';
@@ -512,11 +521,7 @@ export interface ReservationConfirmedPayload {
   state: 'HELD';
   /** `null` for a hold that does not expire (D19) */
   expiresAt: string | null;
-  lines: {
-    warehouseId: string;
-    skuId: string;
-    qty: string;
-  }[];
+  lines: ReservationEventLine[];
 }
 
 export const INVENTORY_STOCK_CHANGED = {
@@ -626,11 +631,7 @@ export interface ReservationLifecycleEventPayload {
   state: 'COMMITTED' | 'RELEASED' | 'EXPIRED';
   reason?: string;
   occurredAt: string;
-  lines: {
-    warehouseId: string;
-    skuId: string;
-    qty: string;
-  }[];
+  lines: ReservationEventLine[];
 }
 
 export interface PurchaseOrderApprovedPayload {

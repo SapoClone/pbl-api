@@ -847,6 +847,18 @@ describe('LazadaHttpClient & LazadaProviderAdapter (Signing & Open Platform Cont
       await expect(push()).resolves.toMatchObject({ confirmedQuantity: 7 });
     });
 
+    it('waits and sends again when the app calls Lazada too often', async () => {
+      nextErrorResponse = {
+        body: {
+          code: 'ApiCallLimit',
+          message:
+            'Api access frequency exceeds the limit. this ban will last 1 seconds',
+        },
+      };
+
+      await expect(push()).resolves.toMatchObject({ confirmedQuantity: 7 });
+    });
+
     it('treats code 901 as a rate limit', async () => {
       nextErrorResponse = {
         body: {

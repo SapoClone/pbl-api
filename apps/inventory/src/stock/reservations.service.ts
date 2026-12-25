@@ -22,6 +22,7 @@ import {
   INVENTORY_STOCK_CHANGED,
   OrderCompletedPayload,
   ReservationConfirmedPayload,
+  ReservationEventLine,
   ReservationLifecycleEventPayload,
   ReserveStockRequest,
   StockChangedPayload,
@@ -812,10 +813,12 @@ export class ReservationsService {
           sourceRefId: req.sourceRefId,
           state: 'HELD',
           expiresAt: expiresAt ? expiresAt.toISOString() : null,
-          lines: normalizedLines.map((l) => ({
+          lines: lineResults.map((l) => ({
             warehouseId: l.warehouseId,
             skuId: l.skuId,
             qty: l.qty,
+            onHandAfter: l.onHandAfter,
+            reservedAfter: l.reservedAfter,
           })),
         } satisfies ReservationConfirmedPayload);
       }
@@ -1258,11 +1261,12 @@ export class ReservationsService {
         [tenantId, reservationId],
       );
 
+      const eventLines: ReservationEventLine[] = [];
       for (const line of lines) {
         const qtyStr = formatMilliToDecimal(
           parseDecimalToMilli(String(line.qty)),
         );
-        await em.query(
+        const [updated] = await em.query(
           `
           UPDATE ${prefix}"stock_balance"
           SET
@@ -1273,9 +1277,16 @@ export class ReservationsService {
             AND warehouse_id = $2
             AND sku_id = $3
             AND reserved_qty >= $4::numeric(18,3)
+          RETURNING on_hand_qty AS "onHandAfter", reserved_qty AS "reservedAfter"
           `,
           [tenantId, line.warehouseId, line.skuId, qtyStr],
         );
+        eventLines.push({
+          warehouseId: String(line.warehouseId),
+          skuId: String(line.skuId),
+          qty: qtyStr,
+          ...updated[0],
+        });
       }
 
       const occurredAt = new Date().toISOString();
@@ -1300,11 +1311,7 @@ export class ReservationsService {
           state: 'RELEASED',
           reason: reason ?? 'ORDER_CANCELLED',
           occurredAt,
-          lines: lines.map((l: Record<string, unknown>) => ({
-            warehouseId: String(l.warehouseId),
-            skuId: String(l.skuId),
-            qty: formatMilliToDecimal(parseDecimalToMilli(String(l.qty))),
-          })),
+          lines: eventLines,
         } satisfies ReservationLifecycleEventPayload);
       }
 
@@ -1372,11 +1379,12 @@ export class ReservationsService {
         [tenantId, reservationId],
       );
 
+      const eventLines: ReservationEventLine[] = [];
       for (const line of lines) {
         const qtyStr = formatMilliToDecimal(
           parseDecimalToMilli(String(line.qty)),
         );
-        await em.query(
+        const [updated] = await em.query(
           `
           UPDATE ${prefix}"stock_balance"
           SET
@@ -1387,9 +1395,16 @@ export class ReservationsService {
             AND warehouse_id = $2
             AND sku_id = $3
             AND reserved_qty >= $4::numeric(18,3)
+          RETURNING on_hand_qty AS "onHandAfter", reserved_qty AS "reservedAfter"
           `,
           [tenantId, line.warehouseId, line.skuId, qtyStr],
         );
+        eventLines.push({
+          warehouseId: String(line.warehouseId),
+          skuId: String(line.skuId),
+          qty: qtyStr,
+          ...updated[0],
+        });
       }
 
       const occurredAt = new Date().toISOString();
@@ -1416,11 +1431,7 @@ export class ReservationsService {
             state: 'EXPIRED',
             reason: 'EXPIRED',
             occurredAt,
-            lines: lines.map((l: Record<string, unknown>) => ({
-              warehouseId: String(l.warehouseId),
-              skuId: String(l.skuId),
-              qty: formatMilliToDecimal(parseDecimalToMilli(String(l.qty))),
-            })),
+            lines: eventLines,
           } satisfies ReservationLifecycleEventPayload,
           // the expiry job has no request context
           { tenantId },
