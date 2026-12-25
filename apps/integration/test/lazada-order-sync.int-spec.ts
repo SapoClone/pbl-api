@@ -14,6 +14,7 @@ import * as http from 'node:http';
 import { AddressInfo } from 'node:net';
 import { DataSource } from 'typeorm';
 import { uniqueSchema, useDatabase } from '../../../libs/events/test/it-env';
+import { IntegrationEventsConsumer } from '../src/consumers/integration-events.consumer';
 import { computeLazadaApiSignature } from '../src/domain/integration-domain';
 import {
   ChannelOrderRefEntity,
@@ -1359,6 +1360,70 @@ describe('Lazada Sandbox Order Synchronization Vertical Slice (Real PostgreSQL +
 
       await stockChange(variantIds[0], 50, 3, OTHER_WAREHOUSE);
       expect(pushed()).toEqual([['ITEM-WH', 6]]);
+    });
+
+    it('follows the stock an order holds and gives back, and drops an event older than the last one', async () => {
+      const { variantIds } = await connectShop('ITEM-HOLD');
+      const consumer = new IntegrationEventsConsumer(inventorySyncService);
+      const start = Date.now() + 60_000;
+      const deliver = (
+        handler:
+          | 'onReservationConfirmed'
+          | 'onReservationReleased'
+          | 'onReservationExpired',
+        second: number,
+        balances: { onHandAfter?: string; reservedAfter?: string },
+      ) =>
+        dataSource.transaction((em) =>
+          consumer[handler](
+            {
+              id: randomUUID(),
+              occurredAt: new Date(start + second * 1000).toISOString(),
+              tenantId: TENANT_A,
+              payload: {
+                lines: [
+                  {
+                    warehouseId: WAREHOUSE_A,
+                    skuId: variantIds[0],
+                    qty: '3.000',
+                    ...balances,
+                  },
+                ],
+              },
+            } as any,
+            em,
+          ),
+        );
+
+      await deliver('onReservationConfirmed', 2, {
+        onHandAfter: '10.000',
+        reservedAfter: '3.000',
+      });
+      expect(pushed()).toEqual([['ITEM-HOLD', 5]]);
+
+      // delivered late: it happened before the hold above
+      await deliver('onReservationConfirmed', 1, {
+        onHandAfter: '10.000',
+        reservedAfter: '0.000',
+      });
+      // sent by a version of inventory that does not tell the balances
+      await deliver('onReservationConfirmed', 3, {});
+      expect(pushed()).toEqual([['ITEM-HOLD', 5]]);
+
+      await deliver('onReservationReleased', 4, {
+        onHandAfter: '10.000',
+        reservedAfter: '0.000',
+      });
+      expect(pushed()).toEqual([
+        ['ITEM-HOLD', 5],
+        ['ITEM-HOLD', 8],
+      ]);
+
+      await deliver('onReservationExpired', 5, {
+        onHandAfter: '10.000',
+        reservedAfter: '1.000',
+      });
+      expect(pushed().at(-1)).toEqual(['ITEM-HOLD', 7]);
     });
 
     it('does not follow stock changes while the switch is off, but still pushes on request', async () => {

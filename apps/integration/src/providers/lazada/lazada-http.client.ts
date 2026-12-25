@@ -292,20 +292,21 @@ export class LazadaHttpClient {
         });
       } catch (err) {
         lastError = err;
-        const isSellerFrequencyBan =
+        const isFrequencyBan =
           err instanceof IntegrationDomainError &&
           err.code === IntegrationDomainErrorCode.PROVIDER_RATE_LIMITED &&
-          String((err.details as any)?.lazadaCode ?? '').toLowerCase() ===
-            'sellercalllimit';
+          ['sellercalllimit', 'apicalllimit'].includes(
+            String((err.details as any)?.lazadaCode ?? '').toLowerCase(),
+          );
         const isTransientRetryable =
-          isSellerFrequencyBan ||
+          isFrequencyBan ||
           (err instanceof IntegrationDomainError &&
             err.code === IntegrationDomainErrorCode.PROVIDER_UNAVAILABLE &&
             err.httpStatus === 503);
         if (!isTransientRetryable || attempt >= maxRetries) {
           throw err;
         }
-        const delayMs = isSellerFrequencyBan
+        const delayMs = isFrequencyBan
           ? process.env.NODE_ENV === 'test'
             ? baseRetryDelayMs
             : 1100

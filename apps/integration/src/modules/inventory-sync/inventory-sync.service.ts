@@ -31,6 +31,8 @@ export interface PublishVariantStockInput {
   onHandQty: number;
   reservedQty: number;
   stockVersion: number;
+  /** When inventory changed the stock; left out when the known stock is sent again */
+  occurredAt?: Date;
   connectionId?: string;
   /** The store asked for this push, so it also goes to shops that do not follow the stock by themselves */
   requestedByStore?: boolean;
@@ -106,7 +108,7 @@ export class InventorySyncService {
           reservedQty: input.reservedQty.toFixed(3),
           availableQty: available,
           stockVersion: String(input.stockVersion),
-          sourceOccurredAt: new Date(),
+          sourceOccurredAt: input.occurredAt ?? new Date(),
         });
         await em.save(IntegrationStockProjectionEntity, projection);
       } else if (input.stockVersion >= Number(projection.stockVersion)) {
@@ -114,7 +116,8 @@ export class InventorySyncService {
         projection.reservedQty = input.reservedQty.toFixed(3);
         projection.availableQty = available;
         projection.stockVersion = String(input.stockVersion);
-        projection.sourceOccurredAt = new Date();
+        projection.sourceOccurredAt =
+          input.occurredAt ?? projection.sourceOccurredAt;
         await em.save(IntegrationStockProjectionEntity, projection);
       }
 
