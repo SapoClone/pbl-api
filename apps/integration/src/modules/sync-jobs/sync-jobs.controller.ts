@@ -51,7 +51,7 @@ export class SyncJobsController {
         jobType: dto.externalOrderId ? 'ORDER_IMPORT' : 'ORDER_POLL',
         idempotencyKey:
           dto.idempotencyKey ??
-          `manual-ord-sync:${connectionId}:${dto.externalOrderId ?? randomUUID()}`,
+          `manual-ord-sync:${connectionId}:${randomUUID()}`,
         payload: dto.externalOrderId
           ? { externalOrderId: dto.externalOrderId }
           : {
