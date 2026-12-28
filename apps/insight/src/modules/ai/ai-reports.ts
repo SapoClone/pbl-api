@@ -80,6 +80,16 @@ interface Report {
   ) => Promise<object[]>;
 }
 
+const CHANNEL_NAMES: Record<string, string> = {
+  POS: 'Bán tại quầy (POS)',
+  IN_STORE: 'Bán tại quầy (POS)',
+  LAZADA: 'Lazada',
+  WOOCOMMERCE: 'WooCommerce',
+  WEBSITE: 'Website',
+  WEB: 'Website',
+  TIKTOK_SHOP: 'TikTok Shop',
+};
+
 const SALES = ['netSalesRevenue', 'grossProfit', 'completedOrderCount'];
 const MONTHLY_SUMS = [
   'netSalesRevenue',
@@ -159,7 +169,12 @@ export const REPORTS: Record<string, Report> = {
       'aov',
     ],
     run: async (reporting, input) =>
-      (await reporting.getChannelBreakdown(input)).data,
+      (await reporting.getChannelBreakdown(input)).data.map((row) => ({
+        ...row,
+        channelType:
+          CHANNEL_NAMES[String(row.channelType).toUpperCase()] ??
+          row.channelType,
+      })),
   },
   branch_comparison: {
     label: 'So sánh chi nhánh',

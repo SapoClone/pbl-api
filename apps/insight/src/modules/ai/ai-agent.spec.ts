@@ -65,6 +65,9 @@ describe('AiAgent', () => {
         netSalesRevenue: 1000 - i,
       })),
     })),
+    getChannelBreakdown: jest.fn(async () => ({
+      data: [{ channelType: 'pos' }, { channelType: 'instagram' }],
+    })),
     getRevenueTrend: jest.fn(async () => ({
       data: [
         { date: '2026-10-30', netSalesRevenue: 100, completedOrderCount: 1 },
@@ -202,6 +205,16 @@ describe('AiAgent', () => {
     await agent.answer(request());
     expect(toolOutputs()[0].rows).toHaveLength(50);
     expect(toolOutputs()[0].truncated).toBe(true);
+  });
+
+  it('gives the sales channels readable names', async () => {
+    create
+      .mockResolvedValueOnce(calls(['channels', { ...range, branchId: null }]))
+      .mockResolvedValueOnce(final({}));
+    await agent.answer(request());
+    expect(
+      toolOutputs()[0].rows.map((r: { channelType: string }) => r.channelType),
+    ).toEqual(['Bán tại quầy (POS)', 'instagram']);
   });
 
   it('adds a long trend up by month', async () => {
