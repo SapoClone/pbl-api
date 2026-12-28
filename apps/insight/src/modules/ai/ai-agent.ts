@@ -19,7 +19,7 @@ import {
 /** The OpenAI client, or null when the service has no OPENAI_API_KEY */
 export const OPENAI_CLIENT = Symbol('OPENAI_CLIENT');
 
-const DEFAULT_MODEL = 'gpt-6.2-sol';
+const DEFAULT_MODEL = 'gpt-6-luna';
 const MAX_ROUNDS = 6;
 const MAX_ROWS = 50;
 const MAX_OUTPUT_TOKENS = 16_000;
