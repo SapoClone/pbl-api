@@ -29,32 +29,30 @@ const dto = (
 });
 
 describe('OrdersService', () => {
-  let order: { save: jest.Mock; findOne: jest.Mock };
   let items: { save: jest.Mock };
   let orders: Record<string, jest.Mock>;
-  let branches: { findOne: jest.Mock };
+  let branches: { findOne: jest.Mock; transaction: jest.Mock };
   let outbox: { add: jest.Mock };
   let inventory: { reserve: jest.Mock; release: jest.Mock };
   let em: unknown;
   let service: OrdersService;
 
   beforeEach(() => {
-    order = {
-      save: jest.fn(async (o: OrderEntity) => o),
-      findOne: jest.fn().mockResolvedValue(null), // no racing winner
-    };
     items = { save: jest.fn(async (rows: unknown[]) => rows) };
     em = {
       getRepository: jest.fn(() => items),
       query: jest.fn().mockResolvedValue([]), // the advisory lock
       connection: {},
     };
+    // every read and write runs in transaction(), with the same scoped repository
     orders = {
-      transaction: jest.fn(async (work) => work(order, em)),
+      transaction: jest.fn(async (work) => work(orders, em)),
+      save: jest.fn(async (o: OrderEntity) => o),
       findOne: jest.fn().mockResolvedValue(null),
       findAndCount: jest.fn().mockResolvedValue([[], 0]),
     };
     branches = {
+      transaction: jest.fn(async (work) => work(branches)),
       findOne: jest
         .fn()
         .mockResolvedValue(
@@ -106,7 +104,7 @@ describe('OrdersService', () => {
   it('stores the key and the request hash on the order', async () => {
     await service.create('acc-1', ALL, KEY, dto());
 
-    expect(order.save).toHaveBeenCalledWith(
+    expect(orders.save).toHaveBeenCalledWith(
       expect.objectContaining({
         idempotencyKey: KEY,
         requestHash: hashRequest(dto()),
@@ -117,7 +115,7 @@ describe('OrdersService', () => {
   it('writes the order.completed event in the same transaction', async () => {
     const { order: res } = await service.create('acc-1', ALL, KEY, dto());
 
-    expect(orders.transaction).toHaveBeenCalledTimes(1);
+    expect(orders.save).toHaveBeenCalledTimes(1);
     expect(outbox.add).toHaveBeenCalledWith(
       em,
       SALES_ORDER_COMPLETED,
@@ -152,7 +150,7 @@ describe('OrdersService', () => {
     expect(error.getResponse()).toMatchObject({
       errorCode: SalesErrorCode.UNKNOWN_BRANCH,
     });
-    expect(orders.transaction).not.toHaveBeenCalled();
+    expect(orders.save).not.toHaveBeenCalled();
     expect(outbox.add).not.toHaveBeenCalled();
   });
 
@@ -165,7 +163,7 @@ describe('OrdersService', () => {
         { sku: 'QUAN-02', quantity: 1 },
       ]);
       expect(inventory.reserve.mock.invocationCallOrder[0]).toBeLessThan(
-        orders.transaction.mock.invocationCallOrder[0],
+        orders.save.mock.invocationCallOrder[0],
       );
     });
 
@@ -182,7 +180,7 @@ describe('OrdersService', () => {
         errorCode: SalesErrorCode.OUT_OF_STOCK,
         details: shortages,
       });
-      expect(orders.transaction).not.toHaveBeenCalled();
+      expect(orders.save).not.toHaveBeenCalled();
       expect(outbox.add).not.toHaveBeenCalled();
     });
 
@@ -192,11 +190,11 @@ describe('OrdersService', () => {
       await expect(service.create('acc-1', ALL, KEY, dto())).rejects.toThrow(
         ServiceUnavailableException,
       );
-      expect(orders.transaction).not.toHaveBeenCalled();
+      expect(orders.save).not.toHaveBeenCalled();
     });
 
     it('gives the stock back at once when the order cannot be saved', async () => {
-      orders.transaction.mockRejectedValue(new Error('connection lost'));
+      orders.save.mockRejectedValue(new Error('connection lost'));
 
       await expect(service.create('acc-1', ALL, KEY, dto())).rejects.toThrow(
         'connection lost',
@@ -207,9 +205,10 @@ describe('OrdersService', () => {
     });
 
     it('keeps the stock held when the order exists after the error (lost reply after COMMIT)', async () => {
-      orders.transaction.mockRejectedValue(new Error('connection lost'));
+      orders.save.mockRejectedValue(new Error('connection lost'));
       orders.findOne
         .mockResolvedValueOnce(null) // the first lookup
+        .mockResolvedValueOnce(null) // no winner under the lock
         .mockResolvedValue(new OrderEntity()); // the order is there after all
 
       await expect(service.create('acc-1', ALL, KEY, dto())).rejects.toThrow(
@@ -285,7 +284,7 @@ describe('OrdersService', () => {
 
       expect(result.replayed).toBe(true);
       expect(result.order.id).toBe('o1');
-      expect(orders.transaction).not.toHaveBeenCalled();
+      expect(orders.save).not.toHaveBeenCalled();
       expect(outbox.add).not.toHaveBeenCalled();
     });
 
@@ -321,7 +320,7 @@ describe('OrdersService', () => {
       orders.findOne
         .mockResolvedValueOnce(null) // lookup before the insert
         .mockResolvedValueOnce(existing()); // lookup after the violation
-      orders.transaction.mockRejectedValue(
+      orders.save.mockRejectedValue(
         new QueryFailedError(
           'INSERT',
           [],
@@ -340,7 +339,7 @@ describe('OrdersService', () => {
     });
 
     it('rethrows other database errors', async () => {
-      orders.transaction.mockRejectedValue(new Error('connection lost'));
+      orders.save.mockRejectedValue(new Error('connection lost'));
 
       await expect(service.create('acc-1', ALL, KEY, dto())).rejects.toThrow(
         'connection lost',
@@ -356,7 +355,7 @@ describe('OrdersService', () => {
         service.create('acc-1', ONLY_B2, KEY, dto({ branchId: 'b1' })),
       ).rejects.toThrow(NotFoundException);
       expect(inventory.reserve).not.toHaveBeenCalled();
-      expect(order.save).not.toHaveBeenCalled();
+      expect(orders.save).not.toHaveBeenCalled();
 
       await expect(
         service.create('acc-1', ONLY_B2, KEY, dto({ branchId: 'b2' })),
@@ -450,6 +449,7 @@ describe('OrdersService', () => {
     it('transitions RESERVING -> STOCK_RESERVED -> CONFIRMED and commits the warehouse reservation', async () => {
       const checkoutsStore = new Map<string, unknown>();
       const checkoutsRepo = {
+        transaction: jest.fn(async (work) => work(checkoutsRepo)),
         findOne: jest.fn(
           async ({
             where,
@@ -531,6 +531,7 @@ describe('OrdersService', () => {
     it('places checkout into RECOVERY_PENDING on inventory timeout and recovers deterministically without double-reserving', async () => {
       const checkoutsStore = new Map<string, unknown>();
       const checkoutsRepo = {
+        transaction: jest.fn(async (work) => work(checkoutsRepo)),
         findOne: jest.fn(
           async ({
             where,
