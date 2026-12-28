@@ -7,6 +7,8 @@ import { AddPromotionTargeting1793600000000 } from '../src/migrations/1793600000
  * (Tests A through O: pricing waterfall, RBAC discount ceilings, POS shifts,
  * POS drafts, checkout saga, fault injection, reconciliation, omnichannel intake,
  * partial returns, pro-rated refunds, fulfillments, and atomic coupons).
+ * The services connect as a non-superuser role, so row-level security applies as
+ * it does in production; `dataSource` (admin) seeds and inspects.
  */
 import {
   ConflictException,
@@ -23,6 +25,7 @@ import {
   PRODUCER_MIGRATIONS,
   databaseOptions,
   initializeDatabase,
+  provisionServiceRole,
 } from '@pbl/events';
 import { randomUUID } from 'crypto';
 import { Client } from 'pg';
@@ -80,7 +83,9 @@ const dto = (
 
 describe('sales (Postgres)', () => {
   const schema = uniqueSchema('sales_it');
+  const role = `${schema}_app`;
   let dataSource: DataSource;
+  let appDs: DataSource;
   let service: OrdersService;
   let catalogClient: CatalogClient;
   let promotionsService: PromotionsService;
@@ -205,27 +210,39 @@ describe('sales (Postgres)', () => {
         ],
       }),
     });
+    await provisionServiceRole(dataSource, schema, role);
+    appDs = new DataSource({
+      type: 'postgres',
+      host: process.env.DATABASE_HOST,
+      port: Number(process.env.DATABASE_PORT),
+      username: role,
+      password: role,
+      database: 'pbl',
+      schema,
+      entities: dataSource.options.entities,
+    });
+    await appDs.initialize();
     const outbox = new EventOutbox();
     service = new OrdersService(
-      TenantScopedRepository.forEntity(dataSource, OrderEntity),
-      TenantScopedRepository.forEntity(dataSource, BranchProjectionEntity),
+      TenantScopedRepository.forEntity(appDs, OrderEntity),
+      TenantScopedRepository.forEntity(appDs, BranchProjectionEntity),
       outbox,
       inventory as never,
-      TenantScopedRepository.forEntity(dataSource, CheckoutWorkflowEntity),
+      TenantScopedRepository.forEntity(appDs, CheckoutWorkflowEntity),
     );
-    catalogClient = new CatalogClient(dataSource);
-    promotionsService = new PromotionsService(dataSource);
-    posService = new PosService(dataSource, catalogClient, promotionsService);
-    shiftsService = new ShiftsService(dataSource, outbox);
+    catalogClient = new CatalogClient(appDs);
+    promotionsService = new PromotionsService(appDs);
+    posService = new PosService(appDs, catalogClient, promotionsService);
+    shiftsService = new ShiftsService(appDs, outbox);
     checkoutService = new CheckoutService(
-      dataSource,
+      appDs,
       posService,
       promotionsService,
       inventory as never,
       outbox,
     );
     m3OrdersService = new M3OrdersService(
-      dataSource,
+      appDs,
       posService,
       promotionsService,
       inventory as never,
@@ -240,16 +257,18 @@ describe('sales (Postgres)', () => {
           shiftId: body.shiftId ?? defaultShiftId,
         }),
       );
-    returnsService = new ReturnsService(dataSource, inventory as never, outbox);
+    returnsService = new ReturnsService(appDs, inventory as never, outbox);
     fulfillmentService = new FulfillmentService(
-      dataSource,
+      appDs,
       inventory as never,
       outbox,
     );
   });
 
   afterAll(async () => {
+    await appDs?.destroy();
     await dataSource.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+    await dataSource.query(`DROP ROLE IF EXISTS "${role}"`);
     await dataSource.destroy();
   });
 

@@ -14,7 +14,7 @@ import {
 import { OrderCompletedPayload, SALES_ORDER_COMPLETED } from '@pbl/contracts';
 import { EventOutbox } from '@pbl/events';
 import { createHash, randomUUID } from 'crypto';
-import { In, QueryFailedError } from 'typeorm';
+import { FindOptionsWhere, In, QueryFailedError } from 'typeorm';
 import { BranchProjectionEntity } from '../branches/branch-projection.entity';
 import { completedEventExtras } from '../common/order-events';
 import {
@@ -291,13 +291,10 @@ export class OrdersService {
       'ORDER_NOT_FOUND',
       'Branch not found',
     );
-    const checkoutsRepo = this.requireCheckoutsRepo();
     const tenantId = TenantContext.require();
     const requestSha256 = hashCheckoutRequest(dto);
 
-    const existing = await checkoutsRepo.findOne({
-      where: { idempotencyKey },
-    });
+    const existing = await this.findWorkflow({ idempotencyKey });
     if (existing) {
       assertBranchAllowed(
         scope,
@@ -366,7 +363,7 @@ export class OrdersService {
     workflow.createdAt = new Date();
     workflow.updatedAt = new Date();
 
-    await checkoutsRepo.save(workflow);
+    await this.saveWorkflow(workflow);
 
     return this.executeReservationAndConfirm(workflow, false);
   }
@@ -375,10 +372,7 @@ export class OrdersService {
     checkoutId: string,
     scope: BranchScope,
   ): Promise<CheckoutWorkflowResponse> {
-    const checkoutsRepo = this.requireCheckoutsRepo();
-    const workflow = await checkoutsRepo.findOne({
-      where: { id: checkoutId },
-    });
+    const workflow = await this.findWorkflow({ id: checkoutId });
     if (!workflow || !branchAllowed(scope, workflow.branchId)) {
       throw new NotFoundException({
         errorCode: 'CHECKOUT_NOT_FOUND',
@@ -396,10 +390,7 @@ export class OrdersService {
     checkoutId: string,
     scope: BranchScope,
   ): Promise<CheckoutWorkflowResponse> {
-    const checkoutsRepo = this.requireCheckoutsRepo();
-    const workflow = await checkoutsRepo.findOne({
-      where: { id: checkoutId },
-    });
+    const workflow = await this.findWorkflow({ id: checkoutId });
     if (!workflow || !branchAllowed(scope, workflow.branchId)) {
       throw new NotFoundException({
         errorCode: 'CHECKOUT_NOT_FOUND',
@@ -416,10 +407,7 @@ export class OrdersService {
     checkoutId: string,
     scope: BranchScope,
   ): Promise<CheckoutWorkflowResponse> {
-    const checkoutsRepo = this.requireCheckoutsRepo();
-    const workflow = await checkoutsRepo.findOne({
-      where: { id: checkoutId },
-    });
+    const workflow = await this.findWorkflow({ id: checkoutId });
     if (!workflow || !branchAllowed(scope, workflow.branchId)) {
       throw new NotFoundException({
         errorCode: 'CHECKOUT_NOT_FOUND',
@@ -437,7 +425,7 @@ export class OrdersService {
     }
     workflow.state = 'CANCELLED';
     workflow.updatedAt = new Date();
-    await checkoutsRepo.save(workflow);
+    await this.saveWorkflow(workflow);
     return this.toCheckoutResponse(workflow, false);
   }
 
@@ -454,12 +442,14 @@ export class OrdersService {
     const [rows, total] =
       branchIds?.length === 0
         ? [[], 0]
-        : await this.orders.findAndCount({
-            where: branchIds ? { branchId: In(branchIds) } : {},
-            order: { createdAt: 'DESC' },
-            take: query.limit,
-            skip: (query.page - 1) * query.limit,
-          });
+        : await this.orders.transaction((orders) =>
+            orders.findAndCount({
+              where: branchIds ? { branchId: In(branchIds) } : {},
+              order: { createdAt: 'DESC' },
+              take: query.limit,
+              skip: (query.page - 1) * query.limit,
+            }),
+          );
     const totalPages = Math.max(1, Math.ceil(total / query.limit));
     return {
       data: rows.map(toOrderRes),
@@ -474,10 +464,7 @@ export class OrdersService {
   }
 
   async get(id: string, scope: BranchScope): Promise<OrderRes> {
-    const order = await this.orders.findOne({
-      where: { id },
-      relations: { items: true },
-    });
+    const order = await this.findOrder({ id });
     if (!order || !branchAllowed(scope, order.branchId)) {
       // also another store's or another branch's order: never revealed (api-conventions §6, ADR-0020)
       throw new NotFoundException();
@@ -499,7 +486,6 @@ export class OrdersService {
     workflow: CheckoutWorkflowEntity,
     replayed: boolean,
   ): Promise<CheckoutWorkflowResponse> {
-    const checkoutsRepo = this.requireCheckoutsRepo();
     let reserveOutcome;
     try {
       reserveOutcome = await this.inventory.reserveWarehouseStock(
@@ -522,7 +508,7 @@ export class OrdersService {
       workflow.lastError =
         error instanceof Error ? error.message : 'Inventory unreachable';
       workflow.updatedAt = new Date();
-      await checkoutsRepo.save(workflow);
+      await this.saveWorkflow(workflow);
 
       throw new ServiceUnavailableException({
         errorCode: SalesErrorCode.CHECKOUT_RECOVERY_PENDING,
@@ -540,7 +526,7 @@ export class OrdersService {
       workflow.state = 'REJECTED';
       workflow.lastError = 'INSUFFICIENT_STOCK';
       workflow.updatedAt = new Date();
-      await checkoutsRepo.save(workflow);
+      await this.saveWorkflow(workflow);
 
       throw new ConflictException({
         errorCode: SalesErrorCode.OUT_OF_STOCK,
@@ -553,7 +539,7 @@ export class OrdersService {
     workflow.reservationId = reserveOutcome.reservation.reservationId;
     workflow.lastError = null;
     workflow.updatedAt = new Date();
-    await checkoutsRepo.save(workflow);
+    await this.saveWorkflow(workflow);
 
     return this.confirmReservedOrder(workflow, replayed);
   }
@@ -566,15 +552,12 @@ export class OrdersService {
     const orderId =
       workflow.orderId ?? orderIdFor(tenantId, workflow.idempotencyKey);
 
-    const existingOrder = await this.orders.findOne({
-      where: { id: orderId },
-      relations: { items: true },
-    });
+    const existingOrder = await this.findOrder({ id: orderId });
     if (existingOrder) {
       workflow.orderId = existingOrder.id;
       workflow.state = 'CONFIRMED';
       workflow.updatedAt = new Date();
-      await this.requireCheckoutsRepo().save(workflow);
+      await this.saveWorkflow(workflow);
       return {
         ...(await this.toCheckoutResponse(workflow, replayed)),
         order: toOrderRes(existingOrder),
@@ -672,10 +655,7 @@ export class OrdersService {
   ): Promise<CheckoutWorkflowResponse> {
     let orderRes: OrderRes | undefined;
     if (workflow.orderId) {
-      const order = await this.orders.findOne({
-        where: { id: workflow.orderId },
-        relations: { items: true },
-      });
+      const order = await this.findOrder({ id: workflow.orderId });
       if (order) {
         orderRes = toOrderRes(order);
       }
@@ -692,6 +672,31 @@ export class OrdersService {
       ...(orderRes ? { order: orderRes } : {}),
       replayed,
     };
+  }
+
+  // Reads and writes go through transaction(): it binds app.tenant_id, without
+  // which row-level security hides every row from the service's database role.
+
+  private findWorkflow(
+    where: FindOptionsWhere<CheckoutWorkflowEntity>,
+  ): Promise<CheckoutWorkflowEntity | null> {
+    return this.requireCheckoutsRepo().transaction((checkouts) =>
+      checkouts.findOne({ where }),
+    );
+  }
+
+  private async saveWorkflow(workflow: CheckoutWorkflowEntity): Promise<void> {
+    await this.requireCheckoutsRepo().transaction((checkouts) =>
+      checkouts.save(workflow),
+    );
+  }
+
+  private findOrder(
+    where: FindOptionsWhere<OrderEntity>,
+  ): Promise<OrderEntity | null> {
+    return this.orders.transaction((orders) =>
+      orders.findOne({ where, relations: { items: true } }),
+    );
   }
 
   private requireCheckoutsRepo(): TenantScopedRepository<CheckoutWorkflowEntity> {
@@ -719,10 +724,7 @@ export class OrdersService {
   }
 
   private findByKey(idempotencyKey: string): Promise<OrderEntity | null> {
-    return this.orders.findOne({
-      where: { idempotencyKey },
-      relations: { items: true },
-    });
+    return this.findOrder({ idempotencyKey });
   }
 
   /** The first result for this key, or a conflict when the request is not the same */
@@ -750,7 +752,9 @@ export class OrdersService {
 
   /** A bare branch id from the request is checked against the projection, with the tenant */
   private async assertActiveBranch(branchId: string): Promise<void> {
-    const branch = await this.branches.findOne({ where: { branchId } });
+    const branch = await this.branches.transaction((branches) =>
+      branches.findOne({ where: { branchId } }),
+    );
     if (!branch || branch.status !== 'active') {
       throw new BadRequestException({
         errorCode: SalesErrorCode.UNKNOWN_BRANCH,
