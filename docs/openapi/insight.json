@@ -1960,6 +1960,67 @@
         ]
       }
     },
+    "/api/v1/insight/ai/runs": {
+      "post": {
+        "description": "Answers in the background: read the run until it is `done` or `failed`. 503 (N004) when no AI key is configured, 429 (N005) past the daily limit of the store.",
+        "operationId": "AiController_start",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartAiRunReqDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Ask the AI about the store reports",
+        "tags": [
+          "insight-ai"
+        ]
+      }
+    },
+    "/api/v1/insight/ai/runs/{id}": {
+      "get": {
+        "description": "A run of another account or store is 404.",
+        "operationId": "AiController_get",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Read one of my AI runs",
+        "tags": [
+          "insight-ai"
+        ]
+      }
+    },
     "/internal/v1/insight/projections/status": {
       "get": {
         "operationId": "InsightInternalController_getProjectionsStatus",
@@ -2997,6 +3058,64 @@
         "required": [
           "token",
           "platform"
+        ]
+      },
+      "NamedBranchReqDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "StartAiRunReqDto": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`branch`: compare the branches in from..to; `chat`: answer `question`",
+            "enum": [
+              "branch",
+              "chat"
+            ]
+          },
+          "question": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "conversationId": {
+            "type": "string",
+            "description": "Same id for every question of one conversation; absent starts a new one",
+            "format": "uuid"
+          },
+          "from": {
+            "type": "string",
+            "maxLength": 10
+          },
+          "to": {
+            "type": "string",
+            "maxLength": 10
+          },
+          "branches": {
+            "description": "Names of the branches (this service only knows ids); ids outside the caller's scope are ignored",
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NamedBranchReqDto"
+            }
+          }
+        },
+        "required": [
+          "kind"
         ]
       },
       "AudiencePreviewReqDto": {

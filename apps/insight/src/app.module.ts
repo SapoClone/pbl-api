@@ -9,6 +9,7 @@ import {
   PblDatabaseModule,
   PblEventsModule,
 } from '@pbl/events';
+import OpenAI from 'openai';
 import { AdminAuditQueryService } from './audit/admin-audit-query.service';
 import { AdminAuditController } from './audit/admin-audit.controller';
 import { AuditLogEntity } from './audit/audit-log.entity';
@@ -25,6 +26,11 @@ import { CreateNotifications1792000000200 } from './migrations/1792000000200-cre
 import { CreatePlatformReadModels1792100000100 } from './migrations/1792100000100-create-platform-read-models';
 import { CreateAnnouncements1792100000200 } from './migrations/1792100000200-create-announcements';
 import { AuditLogPlatformScope1793500000000 } from './migrations/1793500000000-audit-log-platform-scope';
+import { CreateAiRun1793600000000 } from './migrations/1793600000000-create-ai-run';
+import { AiAgent, OPENAI_CLIENT } from './modules/ai/ai-agent';
+import { AiRunEntity } from './modules/ai/ai-run.entity';
+import { AiRunsService } from './modules/ai/ai-runs.service';
+import { AiController } from './modules/ai/ai.controller';
 import { InsightExportService } from './modules/export/insight-export.service';
 import { InsightAnalyticsController } from './modules/insight-analytics.controller';
 import { InsightInternalController } from './modules/insight-internal.controller';
@@ -67,6 +73,7 @@ import { PlatformProjectionHandler } from './platform-admin/platform-projection.
         AuditLogEntity,
         ...NOTIFICATION_ENTITIES,
         ...M7_INSIGHT_ENTITIES,
+        AiRunEntity,
         ...PRODUCER_ENTITIES,
         ...CONSUMER_ENTITIES,
       ],
@@ -79,6 +86,7 @@ import { PlatformProjectionHandler } from './platform-admin/platform-projection.
         CreatePlatformReadModels1792100000100,
         CreateAnnouncements1792100000200,
         AuditLogPlatformScope1793500000000,
+        CreateAiRun1793600000000,
       ],
     }),
     PblEventsModule.forRoot({ service: 'insight' }),
@@ -93,12 +101,20 @@ import { PlatformProjectionHandler } from './platform-admin/platform-projection.
     ScreensController,
     NotificationsController,
     InsightAnalyticsController,
+    AiController,
     InsightInternalController,
     PlatformOverviewController,
     AnnouncementsController,
     AdminAuditController,
   ],
   providers: [
+    {
+      provide: OPENAI_CLIENT,
+      useFactory: () =>
+        process.env.OPENAI_API_KEY ? new OpenAI({ maxRetries: 1 }) : null,
+    },
+    AiAgent,
+    AiRunsService,
     AdminReadContext,
     AdminAuditQueryService,
     AuditQueryService,

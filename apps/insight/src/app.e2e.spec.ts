@@ -11,6 +11,8 @@ import request from 'supertest';
 import { AdminAuditQueryService } from './audit/admin-audit-query.service';
 import { AdminAuditController } from './audit/admin-audit.controller';
 import { AuditQueryService } from './audit/audit-query.service';
+import { AiRunsService } from './modules/ai/ai-runs.service';
+import { AiController } from './modules/ai/ai.controller';
 import { InsightExportService } from './modules/export/insight-export.service';
 import { InsightAnalyticsController } from './modules/insight-analytics.controller';
 import { InsightInternalController } from './modules/insight-internal.controller';
@@ -103,6 +105,12 @@ const exportsStub = {
   })),
 };
 
+const RUN = '55555555-5555-4555-8555-555555555555';
+const aiRuns = {
+  start: jest.fn(async () => ({ id: RUN, status: 'running' })),
+  get: jest.fn(async (_account: string, id: string) => ({ id })),
+};
+
 const rebuildStub = {
   getProjectionsStatus: jest.fn(async () => ({
     projections: [],
@@ -138,6 +146,7 @@ const reconciliationStub = {
     ScreensController,
     NotificationsController,
     InsightAnalyticsController,
+    AiController,
     InsightInternalController,
     AdminAuditController,
   ],
@@ -150,6 +159,7 @@ const reconciliationStub = {
     { provide: DeviceTokensService, useValue: devices },
     { provide: InsightReportingService, useValue: reportingStub },
     { provide: InsightExportService, useValue: exportsStub },
+    { provide: AiRunsService, useValue: aiRuns },
     { provide: InsightRebuildService, useValue: rebuildStub },
     { provide: InsightReconciliationService, useValue: reconciliationStub },
   ],
@@ -231,6 +241,7 @@ describe('Insight service bootstrap & M7 HTTP/RBAC/Branch-Scope E2E', () => {
     ['/api/v1/insight/reports/branches/comparison', 'reports.view'],
     ['/api/v1/insight/reports/branches/ranking', 'reports.view'],
     ['/api/v1/insight/export-jobs', 'reports.view'],
+    [`/api/v1/insight/ai/runs/${RUN}`, 'reports.view'],
     ['/internal/v1/insight/projections/status', 'settings.view'],
     ['/internal/v1/insight/reconciliation-runs', 'settings.view'],
   ];
@@ -304,6 +315,45 @@ describe('Insight service bootstrap & M7 HTTP/RBAC/Branch-Scope E2E', () => {
       expect(exportsStub.createExportJob).toHaveBeenCalledWith(
         expect.objectContaining({ requestedBy: expect.any(String) }),
       );
+    });
+  });
+
+  describe('AI runs', () => {
+    const post = (body: object, authorization = withPerms(['reports.view'])) =>
+      request(url())
+        .post('/api/v1/insight/ai/runs')
+        .set('Authorization', authorization)
+        .send(body);
+
+    it('starts a run with reports.view only, in the scope of the token', async () => {
+      const body = { kind: 'chat', question: ' Doanh thu? ' };
+      await post(body, withPerms(['dashboard.view'])).expect(403);
+      await post(
+        body,
+        auth.bearerWithPermissions('custom', ['reports.view'], TENANT, [
+          BRANCH_1,
+        ]),
+      ).expect(202);
+      expect(aiRuns.start).toHaveBeenCalledTimes(1);
+      expect(aiRuns.start).toHaveBeenCalledWith(
+        expect.any(String),
+        [BRANCH_1],
+        expect.objectContaining({ kind: 'chat', question: 'Doanh thu?' }),
+      );
+    });
+
+    it.each([
+      [{ kind: 'chat' }],
+      [{ kind: 'chat', question: '   ' }],
+      [{ kind: 'chat', question: 'x'.repeat(1001) }],
+      [{ kind: 'sql', question: 'x' }],
+      [{ kind: 'branch', from: '2026-12-22' }],
+      [{ kind: 'chat', question: 'x', branches: [{ id: 'b1', name: 'x' }] }],
+      [{ kind: 'chat', question: 'x', conversationId: 'c1' }],
+    ])('refuses %j', async (body) => {
+      const res = await post(body);
+      expect([400, 422]).toContain(res.status);
+      expect(aiRuns.start).not.toHaveBeenCalled();
     });
   });
 
