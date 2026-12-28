@@ -157,19 +157,21 @@ export class AttributesService {
 
   async listValues(attributeId: string): Promise<AttributeValueRes[]> {
     try {
-      const attr = await this.attributesRepo.findOneBy({ id: attributeId });
-      if (!attr) {
-        throw new CatalogDomainError(
-          CatalogErrorCode.ATTRIBUTE_NOT_FOUND,
-          'Attribute not found',
-          'NOT_FOUND',
-        );
-      }
-      const values = await this.valuesRepo.find({
-        where: { attributeId },
-        order: { value: 'ASC', id: 'ASC' },
+      return await this.attributesRepo.transaction(async (scoped, em) => {
+        const attr = await scoped.findOneBy({ id: attributeId });
+        if (!attr) {
+          throw new CatalogDomainError(
+            CatalogErrorCode.ATTRIBUTE_NOT_FOUND,
+            'Attribute not found',
+            'NOT_FOUND',
+          );
+        }
+        const values = await this.valuesRepo.withManager(em).find({
+          where: { attributeId },
+          order: { value: 'ASC', id: 'ASC' },
+        });
+        return values.map((v) => this.toValRes(v));
       });
-      return values.map((v) => this.toValRes(v));
     } catch (error) {
       toCatalogHttpException(error);
     }

@@ -165,6 +165,22 @@ describe('Product attributes (Postgres)', () => {
     await adminDs?.destroy();
   });
 
+  it('lists the values of one attribute to its own store only', async () => {
+    const colorId = await as(A, async () => (await catalog()).color.id);
+
+    await as(A, async () => {
+      const values = await attributes.listValues(colorId);
+      expect(values.map((v) => v.value)).toEqual(['Blue', 'Red']);
+    });
+    await as(B, async () => {
+      expectError(
+        await failure(attributes.listValues(colorId)),
+        404,
+        CatalogErrorCode.ATTRIBUTE_NOT_FOUND,
+      );
+    });
+  });
+
   it('gives each product its own attributes while the store keeps one shared list', async () => {
     await as(A, async () => {
       const c = await catalog();
